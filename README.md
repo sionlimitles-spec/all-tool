@@ -3,6 +3,8 @@
 Web all-tool bertema gelap untuk mencari template atau preset Alight Motion dari video TikTok.
 Tahap sekarang: satu tool, AM Finder, dengan tiga tab: Home, Finder link, dan Unduh.
 
+Live: https://all-tool-jbm.pages.dev
+
 ## Fitur
 
 - **Home**: feed kartu preset dari postingan TikTok populer (hashtag Alight Motion), pencarian judul lagu, dan chip kategori (Populer, XML, 5 MB, Tutorial, Trend).
