@@ -1,1 +1,58 @@
-# all-tool
+# ALLTOOL · AM Finder
+
+Web all-tool bertema gelap untuk mencari template atau preset Alight Motion dari video TikTok.
+Tahap sekarang: satu tool, AM Finder, dengan tiga tab: Home, Finder link, dan Unduh.
+
+## Fitur
+
+- **Home**: feed kartu preset dari postingan TikTok populer (hashtag Alight Motion), pencarian judul lagu, dan chip kategori (Populer, XML, 5 MB, Tutorial, Trend).
+- **Finder link**: tempel link TikTok (termasuk link pendek `vt.tiktok.com`), lalu lihat link preset yang ditemukan dari deskripsi, komentar, balasan, dan bio kreator.
+- **Unduh**: daftar paket video + link preset siap salin atau unduh (XML, alight.link, Google Drive, dan lainnya).
+- **Pratinjau**: sheet video dengan tombol putar, statistik, dan daftar link preset. Fallback ke tautan TikTok bila video tidak bisa diputar langsung.
+
+## Cara kerja
+
+- UI statis (Vite + React) di `dist/`.
+- API di `functions/api/amfind.js` (Cloudflare Pages Function), aksi: `health | find | template | song | songs | unduh`.
+- Sumber data: API publik TikWM, dipanggil serial dengan jeda minimal 1,1 detik per request (menghormati rate limit sumber). Tanpa API key dan tanpa secret.
+- `find` menyelesaikan link pendek (ikut redirect), mengambil metadata postingan, membaca deskripsi, komentar, balasan, dan bio kreator, lalu mengambil link preset (alight.link, Google Drive, file XML) dan mengelompokkannya.
+- Cache tepi (`caches.default`) dipakai untuk `find`, `template`, `song`, `songs`, dan `unduh` (5 sampai 15 menit; 6 jam untuk `unduh`).
+- Rate limit per IP: 30 permintaan per menit untuk `find`, 60 untuk aksi lain.
+
+## Jalankan lokal
+
+```bash
+npm install
+npm run dev          # UI saja, /api tidak aktif
+# atau uji penuh (UI + Pages Function):
+npm run build
+node test/serve.mjs  # http://127.0.0.1:8788
+```
+
+## Uji UI
+
+Butuh Chromium dan Node 22+ (WebSocket bawaan):
+
+```bash
+node test/serve.mjs &
+SHOT_DIR=/tmp/shots-app node test/ui.mjs
+```
+
+Harness CDP ini memeriksa viewport 360x800: overflow horizontal, tap target minimal 44px, focus trap dan Esc di sheet, state kosong/loading/error, serta error konsol.
+
+## Deploy
+
+Cloudflare Pages, hubungkan repo ini:
+
+- Build command: `npm run build`
+- Output directory: `dist`
+- Folder `functions/` di root terdeteksi otomatis sebagai Pages Function.
+
+Tidak ada environment variable atau secret yang dibutuhkan.
+
+## Batasan
+
+- TikWM memblokir sebagian endpoint dari IP tertentu (misalnya `feed/search`, `user/*`, `music/*`). Kode hanya memakai endpoint yang lolos saat pengujian: `feed/list`, `challenge/info`, `challenge/posts`, `comment/list`, `comment/reply`, `detail`.
+- Hasil feed mengikuti postingan publik terbaru, jadi isi dan jumlah kartu bisa berubah dan tidak semua video punya link preset.
+- Video memakai mp4 langsung dari CDN TikTok; sebagian browser atau perangkat tidak bisa memutarnya, jadi disediakan fallback ke TikTok.
+- Sumber link preset adalah konten publik milik kreator. Gunakan untuk keperluan pribadi dan hargai hak kreator, aturan TikTok, dan aturan Alight Motion.
