@@ -90,7 +90,7 @@ export default function ProfileView({ stats, presetCount, videoCount }: { stats:
             </span>
             <span className="row__body">
               <b>Tampilan</b>
-              <span>Kertas krem dan tinta hitam. Kontras tinggi, tanpa mode gelap.</span>
+              <span>Kaca cair monokrom: hitam pekat, cahaya putih. Tombol aktif memakai kilau kaca.</span>
             </span>
             <span className="chip chip--line">Tetap</span>
           </div>

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
+import GlassFx from './GlassFx';
 import PresetCard from './PresetCard';
 import VideoSummary from './VideoSummary';
 import { clientTemplate, findPresets, loadTemplate, searchSongs } from '@/src/api.js';
@@ -72,6 +73,7 @@ function Sheet({ item, onClose, onFind }: { item: VideoCard & { play?: string };
 
         <div className="stack" style={{ marginTop: 14 }}>
           <button type="button" className="btn btn--ink" onClick={() => onFind(item.url)}>
+            <GlassFx kind="lens" tone="light" prio={1} pos="50% 45%" />
             <Icon name="spark" size={18} />
             Cari preset dari video ini
           </button>
@@ -306,10 +308,12 @@ export default function AmFinderView({ initialUrl = '', initialTab = 'link' }: {
       <div className="block rise" style={{ ['--i' as string]: 1 }}>
         <div className="seg" role="group" aria-label="Mode AM Finder">
           <button type="button" aria-pressed={tab === 'link'} onClick={() => switchTab('link')}>
+            {tab === 'link' ? <GlassFx kind="blob" tone="light" prio={2} pos="50% 55%" /> : null}
             <Icon name="link" size={16} />
             Finder Link
           </button>
           <button type="button" aria-pressed={tab === 'template'} onClick={() => switchTab('template')}>
+            {tab === 'template' ? <GlassFx kind="blob" tone="light" prio={2} pos="50% 55%" /> : null}
             <Icon name="layers" size={16} />
             Template
           </button>
@@ -374,6 +378,7 @@ export default function AmFinderView({ initialUrl = '', initialTab = 'link' }: {
 
             <div style={{ marginTop: 12 }}>
               <button type="submit" className="btn btn--ink" disabled={status === 'loading'}>
+                <GlassFx kind="lens" tone="light" prio={2} pos="50% 45%" />
                 {status === 'loading' ? <Icon name="refresh" size={18} className="spin" /> : <Icon name="search" size={18} />}
                 {status === 'loading' ? 'Mencari preset...' : 'Cari preset'}
               </button>
@@ -417,6 +422,7 @@ export default function AmFinderView({ initialUrl = '', initialTab = 'link' }: {
                   <span className="state__title">Belum berhasil</span>
                   <span className="state__text">{error}</span>
                   <button type="button" className="btn btn--ink btn--sm" onClick={() => void runFind(input)} style={{ marginTop: 6 }}>
+                    <GlassFx kind="lens" tone="light" prio={2} />
                     <Icon name="refresh" size={16} />
                     Coba lagi
                   </button>
@@ -518,6 +524,7 @@ export default function AmFinderView({ initialUrl = '', initialTab = 'link' }: {
             <div className="chips" role="group" aria-label="Kategori template">
               {CATS.map((c) => (
                 <button key={c.id} type="button" className="chipbtn" aria-pressed={c.id === cat} onClick={() => pickCat(c.id)}>
+                  {c.id === cat ? <GlassFx kind="blob" tone="light" prio={4} pos="50% 55%" /> : null}
                   {c.label}
                 </button>
               ))}

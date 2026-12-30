@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import GlassFx from './GlassFx';
 import { fmtCount } from '@/lib/format';
 import type { VideoCard } from '@/lib/types';
 
@@ -55,6 +56,7 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
 
       <section className="block rise" style={{ ['--i' as string]: 1 }} aria-labelledby="spot-title">
         <div className="spot">
+          <GlassFx kind="lens" prio={2} pos="50% 42%" />
           <div className="spot__top">
             <span className="chip chip--live">Tool 01</span>
             <span className="chip chip--live">
@@ -75,6 +77,7 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
           </div>
           <div className="spot__cta">
             <Link href="/am-finder" className="btn btn--paper">
+              <GlassFx kind="lens" tone="light" prio={3} pos="50% 45%" />
               Buka AM Finder
               <Icon name="chevronRight" size={18} />
             </Link>
@@ -92,6 +95,7 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
           {TILES.map((t) =>
             t.href ? (
               <Link key={t.id} href={t.href} className={`tile${t.lead ? ' tile--lead' : ''}`}>
+                {t.lead ? <GlassFx kind="lens" prio={4} pos="50% 50%" /> : null}
                 <span className="tile__ic">
                   <Icon name={t.icon} size={19} />
                 </span>
@@ -120,6 +124,7 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
               <Link key={c.id} href={c.href} className={`tcard${i === 0 ? ' tcard--lead' : ''}`}>
                 {i === 0 ? (
                   <>
+                    <GlassFx kind="lens" prio={4} pos="30% 50%" />
                     <span className="tcard__ic">
                       <Icon name={c.icon} size={22} />
                     </span>

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Icon } from './Icon';
+import GlassFx from './GlassFx';
 import { fmtCount } from '@/lib/format';
 import { copyText } from '@/lib/client/util';
 import { playSfx } from '@/lib/client/sfx';
@@ -67,6 +68,7 @@ export default function PresetCard({ p, onCopied }: { p: Preset; onCopied: (m: s
 
       <div className="preset__acts">
         <button type="button" className="btn btn--ink btn--sm" onClick={copy} aria-label="Salin tautan preset">
+          <GlassFx kind="lens" tone="light" prio={3} pos="50% 45%" />
           <Icon name={copied ? 'check' : 'copy'} size={16} />
           {copied ? 'Tersalin' : 'Salin'}
         </button>
