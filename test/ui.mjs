@@ -9,7 +9,7 @@ const OUT = process.env.SHOT_DIR || '/tmp/shots-app';
 fs.mkdirSync(OUT, { recursive: true });
 const PORT = 9334;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const chrome = spawn('chromium', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--remote-debugging-port=${PORT}`, '--user-data-dir=/tmp/cdp-app-' + Date.now(), 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn('chromium', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--ignore-certificate-errors', `--remote-debugging-port=${PORT}`, '--user-data-dir=/tmp/cdp-app-' + Date.now(), 'about:blank'], { stdio: 'ignore' });
 await sleep(1600);
 let wsUrl;
 for (let i = 0; i < 25; i++) {
@@ -103,11 +103,15 @@ if (STAGE === 'all' || STAGE === 'finder') {
   await ev(`window.scrollTo(0, 0); 1`); await sleep(300);
   await shot('v3-07-finder-result');
   say('RESULT heading:', await ev(`(document.querySelector('.resbar__h')||{textContent:''}).textContent`), '| meta:', await ev(`(document.querySelector('.resbar__meta')||{textContent:''}).textContent`), '| scan:', await ev(`(document.querySelector('.scanline')||{textContent:''}).textContent`));
-  say('PRESETS:', await ev(`[...document.querySelectorAll('.preset')].map(p=>p.querySelector('.kchip').innerText+' '+p.querySelector('.preset__url').textContent.slice(0,50)).join(' || ')`));
+  say('INPUT:', await ev(`(()=>{const i=document.querySelector('#am-link'); return i.type+'|'+i.inputMode+'|'+i.getAttribute('enterkeyhint');})()`));
+  say('VSUM:', await ev(`(document.querySelector('.vsum')||{innerText:''}).innerText.replace(/\\n/g,' / ')`));
+  say('STATS:', await ev(`[...document.querySelectorAll('.vstats__cell')].map(e=>e.innerText.replace(/\\n/g,'=')).join(' | ')`));
+  say('SOUND:', await ev(`(document.querySelector('.sndchip')||{innerText:''}).innerText.replace(/\\n/g,' ')`));
+  say('PRESETS:', await ev(`[...document.querySelectorAll('.preset')].map(p=>[p.querySelector('.preset__title').textContent, (p.querySelector('.preset__chips')||{innerText:''}).innerText.replace(/\\n/g,' '), p.querySelector('.preset__sub').textContent, 'img='+!!p.querySelector('.preset__thumb img'), 'cta='+p.querySelector('.preset__btn--go').textContent.trim()].join(' ~ ')).join(' || ')`));
   await ev(`window.scrollTo(0, 560); 1`); await sleep(300); await shot('v3-08-finder-result-scroll');
   say('AUDIT finder result:', JSON.stringify(await ev(audit)));
   // salin
-  await click('.preset .btn-ghost--sm', 0); await sleep(300);
+  await click('.preset .preset__btn', 0); await sleep(300);
   say('TOAST:', await ev(`(document.querySelector('.toast')||{textContent:''}).textContent`));
 }
 

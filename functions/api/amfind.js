@@ -5,8 +5,9 @@
 // browser bisa memanggil TikWM langsung dari perangkat pengguna.
 
 import {
-  KNOWN_IDS, TAG_GROUPS, INDEX_TAGS, normalizeTiktokUrl,
+  KNOWN_IDS, TAG_GROUPS, INDEX_TAGS,
   buildFindResult, buildTemplateResult, pickReplyTargets, deriveSongs, toItem, matchSongs, scoreVideo, tokensOf,
+  parseFindInput, hasAnyPreset, isAlightShare, safePresetImage,
 } from '../../src/lib/amfind.js';
 
 // Alamat dasar bisa ditimpa lewat globalThis khusus uji lokal (test/serve.mjs BLOCK=1).
@@ -157,14 +158,45 @@ async function mapLimit(items, limit, fn) {
 
 /* ---------------------------------- find ---------------------------------- */
 
-async function findPresets(rawUrl) {
-  const inputUrl = normalizeTiktokUrl(rawUrl);
-  if (!inputUrl) throw new ApiError(400, 'INVALID_URL', 'Tautan tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/...');
+const INVALID_MSG = 'Tautan atau ID tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/..., atau ID video 19 digit.';
+
+// Komentar dibaca berhalaman (maks 3 halaman) sampai kuota waktu habis.
+async function readComments(videoUrl, fallbackTotal, deadline) {
+  const all = [];
+  const seen = new Set();
+  let cursor = 0;
+  let total = fallbackTotal || 0;
+  for (let page = 0; page < 3; page++) {
+    const c = await tikwm('comment/list', { url: videoUrl, count: 50, cursor }, 8000);
+    const list = Array.isArray(c.comments) ? c.comments : [];
+    if (!list.length) break;
+    let added = 0;
+    for (const x of list) {
+      const key = String(x.id || x.cid || '');
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      all.push(x);
+      added++;
+    }
+    total = num(c.total) || total || all.length;
+    if (!added || all.length >= total) break;
+    const cur = num(c.cursor);
+    cursor = cur > cursor ? cur : cursor + list.length;
+    if (c.hasMore === false) break;
+    if (Date.now() > deadline) break;
+  }
+  return { comments: all, total };
+}
+
+async function findPresets(rawInput) {
+  const inp = parseFindInput(rawInput);
+  if (!inp) throw new ApiError(400, 'INVALID_URL', INVALID_MSG);
 
   const t0 = Date.now();
+  const deadline = t0 + 17000;
   let v;
   try {
-    v = await tikwm('', { url: inputUrl, hd: 0 }, 9000);
+    v = await tikwm('', { url: inp.url || inp.id, hd: 0 }, 9000);
   } catch (e) {
     throw fallbackError(e);
   }
@@ -179,9 +211,9 @@ async function findPresets(rawUrl) {
   let comments = null;
   let commentsTotal = 0;
   try {
-    const c = await tikwm('comment/list', { url: videoUrl, count: 50, cursor: 0 }, 8000);
-    comments = Array.isArray(c.comments) ? c.comments : [];
-    commentsTotal = num(c.total) || comments.length;
+    const c = await readComments(videoUrl, num(v.comment_count), deadline);
+    comments = c.comments;
+    commentsTotal = c.total || c.comments.length;
   } catch {
     comments = null;
   }
@@ -202,8 +234,12 @@ async function findPresets(rawUrl) {
     }
   }
 
+  const scan = { commentsTotal, replyThreads: targets.length, replyThreadsOk: repliesOk, bioChecked: false };
   let bio = '';
-  if (authorId && Date.now() - t0 < 16000) {
+  // Bio hanya diperiksa kalau deskripsi + komentar + balasan belum memuat preset.
+  const soFar = buildFindResult({ v, comments, replies, bio: '', ms: 0, scan });
+  if (authorId && !hasAnyPreset(soFar) && Date.now() < deadline) {
+    scan.bioChecked = true;
     try {
       const u = await tikwm('user/info', { unique_id: authorId }, 4500);
       bio = String((u && u.signature) || '');
@@ -212,7 +248,58 @@ async function findPresets(rawUrl) {
     }
   }
 
-  return buildFindResult({ v, comments, replies, bio, ms: Date.now() - t0, scan: { commentsTotal, replyThreads: targets.length, replyThreadsOk: repliesOk } });
+  return buildFindResult({ v, comments, replies, bio, ms: Date.now() - t0, scan });
+}
+
+/* ------------------------------- preset meta ------------------------------ */
+
+// Halaman share Alight Motion tidak punya CORS, jadi metadata og:title / og:image
+// diambil di server lalu di-cache 24 jam.
+function decodeEntities(s) {
+  return String(s || '').replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (m, e) => {
+    const k = e.toLowerCase();
+    if (k[0] === '#') {
+      const n = k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+    }
+    return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[k] || m;
+  });
+}
+
+function ogContent(html, prop) {
+  const re = /<meta\b[^>]*>/gi;
+  const want = new RegExp('(?:property|name)\\s*=\\s*["\']' + prop + '["\']', 'i');
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const tag = m[0];
+    if (!want.test(tag)) continue;
+    const c = tag.match(/content\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (c) return decodeEntities(c[1] != null ? c[1] : c[2]);
+  }
+  return '';
+}
+
+async function presetMeta(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!isAlightShare(url)) throw new ApiError(400, 'INVALID_URL', 'Hanya tautan share Alight Motion yang didukung.');
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
+      cf: { cacheTtl: 86400, cacheEverything: true },
+    });
+  } catch {
+    throw new ApiError(502, 'META_UNREACHABLE', 'Halaman preset tidak bisa dibuka.');
+  }
+  if (!res.ok) throw new ApiError(502, 'META_UNREACHABLE', 'Halaman preset menjawab HTTP ' + res.status + '.');
+  const html = (await res.text()).slice(0, 200000);
+  const title = ogContent(html, 'og:title').slice(0, 120);
+  const image = safePresetImage(ogContent(html, 'og:image'));
+  const description = ogContent(html, 'og:description').slice(0, 200);
+  if (!title && !image && !description) throw new ApiError(502, 'META_EMPTY', 'Halaman preset tidak memuat info.');
+  const sm = description.match(/([\d.,]+)\s*(MB|KB|GB)/i);
+  const size = sm ? sm[1].replace('.', ',') + ' ' + sm[2].toUpperCase() : '';
+  return { ok: true, url, title, image, size, description };
 }
 
 /* ------------------------------- template -------------------------------- */
@@ -381,12 +468,12 @@ export async function onRequest({ request, waitUntil }) {
   if (request.method !== 'GET') return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED', message: 'Gunakan GET.' }, { status: 405 });
 
   const ip = request.headers.get('cf-connecting-ip') || 'anon';
-  const maxPerMin = action === 'find' ? 30 : 60;
+  const maxPerMin = action === 'find' ? 30 : action === 'presetmeta' ? 120 : 60;
   if (limited(ip, maxPerMin)) {
     return jsonResponse({ ok: false, error: 'RATE_LIMITED', message: 'Terlalu banyak permintaan. Tunggu sekitar satu menit lalu coba lagi.' }, { status: 429 });
   }
 
-  const cacheable = action === 'find' || action === 'template' || action === 'song' || action === 'songs';
+  const cacheable = action === 'find' || action === 'presetmeta' || action === 'template' || action === 'song' || action === 'songs';
   const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
   let cacheReq = null;
   if (cacheable && cache) {
@@ -419,8 +506,12 @@ export async function onRequest({ request, waitUntil }) {
       }
       status = 200;
     } else if (action === 'find') {
-      body = await findPresets(params.get('url') || '');
+      body = await findPresets(params.get('url') || params.get('id') || '');
       maxAge = 600;
+      okBody = true;
+    } else if (action === 'presetmeta') {
+      body = await presetMeta(params.get('url') || '');
+      maxAge = 86400;
       okBody = true;
     } else if (action === 'template') {
       body = await templateList(params.get('cat') || 'populer');
@@ -435,7 +526,7 @@ export async function onRequest({ request, waitUntil }) {
       maxAge = 1800;
       okBody = true;
     } else {
-      throw new ApiError(400, 'BAD_ACTION', 'Aksi tidak dikenal. Pakai find, template, song, songs, atau health.');
+      throw new ApiError(400, 'BAD_ACTION', 'Aksi tidak dikenal. Pakai find, presetmeta, template, song, songs, atau health.');
     }
   } catch (e) {
     return errorResponse(e);

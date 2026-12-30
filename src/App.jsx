@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Spinner, StateCard, SkeletonGrid, PresetSkeleton, useModalA11y } from './ui.jsx';
 import {
-  appError, fmtCount, fmtDuration, isValidTiktokLink, findPresets, loadTemplate, searchSongs,
+  appError, fmtCount, fmtDuration, findPresets, loadTemplate, searchSongs,
 } from './api.js';
-import { TEMPLATE_CATS } from './lib/amfind.js';
+import { TEMPLATE_CATS, parseFindInput } from './lib/amfind.js';
 import seedData from './data/seed.json';
 
 /* --------------------------------- data ---------------------------------- */
@@ -393,30 +393,48 @@ function shortUrl(u) {
   return String(u || '').replace(/^https?:\/\/(www\.)?/, '');
 }
 
+const KIND_ICON = { alight: 'play', drive: 'drive', mirror: 'download', channel: 'chat' };
+
 function PresetCard({ p, onCopy }) {
+  const m = p.meta || {};
+  const alight = p.kind === 'alight';
+  const channel = p.kind === 'channel';
+  const title = alight && m.title ? m.title : p.label;
+  const author = p.author && p.author.unique_id ? '@' + p.author.unique_id : '';
+  const facts = [];
+  if (alight && m.size) facts.push('paket ' + m.size);
+  if (author) facts.push((facts.length ? 'dari ' : 'dari ') + author);
+  if (!alight && p.likes) facts.push(fmtCount(p.likes) + ' suka');
   return (
-    <li className="preset">
-      <div className="preset__top">
-        <span className={'kchip kchip--' + p.kind}><Icon name={p.kind === 'drive' ? 'drive' : 'link'} size={13} /> {p.label}</span>
-        {p.tags.map((t) => <span className="tagchip" key={t}>{t}</span>)}
-        <span className="preset__src">{p.fromLabel}</span>
-      </div>
-      <p className="preset__url">{shortUrl(p.url)}</p>
-      {p.note ? <p className="preset__note">“{p.note}”</p> : null}
-      <div className="preset__foot">
-        <span className="preset__meta">
-          {p.author && p.author.unique_id ? '@' + p.author.unique_id : ''}
-          {p.author && p.author.unique_id && p.likes ? ' · ' : ''}
-          {p.likes ? fmtCount(p.likes) + ' suka' : ''}
-        </span>
-        <div className="preset__acts">
-          <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => onCopy(p.url)}>
-            <Icon name="copy" size={15} /> Salin
-          </button>
-          <a className="btn-ghost btn-ghost--sm" href={p.url} target="_blank" rel="noopener noreferrer">
-            <Icon name="external" size={15} /> Buka
-          </a>
+    <li className={'preset preset--' + p.kind}>
+      <div className="preset__body">
+        <div className="preset__thumb" aria-hidden="true">
+          {alight && m.image ? (
+            <img src={m.image} alt="" width="64" height="64" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          ) : (
+            <span className="preset__thumbic"><Icon name={KIND_ICON[p.kind] || 'link'} size={22} /></span>
+          )}
+          {alight && m.image ? <span className="preset__thumbplay"><Icon name="play" size={12} filled /></span> : null}
         </div>
+        <div className="preset__main">
+          <p className="preset__title">{title}</p>
+          <div className="preset__chips">
+            <span className={'kchip kchip--' + p.kind}><Icon name={p.kind === 'drive' ? 'drive' : p.kind === 'channel' ? 'chat' : 'link'} size={12} /> {p.label}</span>
+            {p.tags.map((t) => <span className="tagchip" key={t}>{t}</span>)}
+            <span className="srcchip">{p.fromLabel}</span>
+          </div>
+          {facts.length ? <p className="preset__sub">{facts.join(' · ')}</p> : null}
+        </div>
+      </div>
+      <p className="preset__url"><Icon name="link" size={12} /><span>{shortUrl(p.url)}</span></p>
+      {p.note ? <p className="preset__note">“{p.note}”</p> : null}
+      <div className="preset__acts">
+        <button type="button" className="preset__btn" onClick={() => onCopy(p.url)}>
+          <Icon name="copy" size={15} /> Salin tautan
+        </button>
+        <a className="preset__btn preset__btn--go" href={p.url} target="_blank" rel="noopener noreferrer">
+          <Icon name={channel ? 'download' : 'external'} size={15} /> {channel ? 'Ambil file' : 'Buka'}
+        </a>
       </div>
     </li>
   );
@@ -425,9 +443,10 @@ function PresetCard({ p, onCopy }) {
 function scanText(s) {
   const bits = [];
   if (s.commentsOk) bits.push(s.commentsRead + ' dari ' + fmtCount(s.commentsTotal) + ' komentar');
+  else bits.push('komentar tidak terbaca');
   if (s.replyThreads > 0) bits.push(s.repliesRead + ' balasan (' + s.replyThreadsOk + '/' + s.replyThreads + ' thread)');
-  else if (s.commentsOk) bits.push('tanpa balasan');
-  bits.push(s.bioOk ? 'bio diperiksa' : 'bio kosong');
+  if (s.bioOk) bits.push('bio memuat link');
+  else if (s.bioChecked) bits.push('bio ikut diperiksa');
   return bits.join(' · ');
 }
 
@@ -459,8 +478,8 @@ function FinderLink({ notify, onCopy }) {
 
   const run = useCallback(async (raw) => {
     const value = String(raw == null ? '' : raw).trim();
-    if (!isValidTiktokLink(value)) {
-      setErr(appError('INVALID_URL', 'Tautan tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/...'));
+    if (!parseFindInput(value)) {
+      setErr(appError('INVALID_URL', 'Tautan atau ID tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/..., atau ID video 19 digit.'));
       setSt('error');
       if (inputRef.current) inputRef.current.focus();
       return;
@@ -522,10 +541,10 @@ function FinderLink({ notify, onCopy }) {
             id="am-link"
             ref={inputRef}
             name="tiktok-link"
-            type="url"
+            type="text"
             inputMode="url"
             enterKeyHint="search"
-            placeholder="Tempel link TikTok di sini…"
+            placeholder="Tempel link TikTok atau ID video"
             autoComplete="off"
             autoCapitalize="off"
             autoCorrect="off"
@@ -542,7 +561,7 @@ function FinderLink({ notify, onCopy }) {
           {loading ? <Spinner size={18} /> : <Icon name="search" size={19} />}
           {loading ? 'Mencari preset…' : 'Cari preset'}
         </button>
-        <p className="hint">Mendukung link vt.tiktok.com, vm.tiktok.com, dan tautan video biasa.</p>
+        <p className="hint">Mendukung link vt.tiktok.com, tautan video biasa, atau ID video 19 digit.</p>
       </form>
 
       <div className="result" aria-live="polite">
@@ -603,19 +622,35 @@ function FindResult({ res, onCopy, onAgain }) {
   const s = res.scan;
   const n = res.presets.length;
   const secs = (Math.max(0, s.ms) / 1000).toFixed(1).replace('.', ',');
+  const emptyMsg = s.commentsOk
+    ? 'Deskripsi, ' + s.commentsRead + ' komentar, dan ' + s.repliesRead + ' balasan' + (s.bioChecked ? ' serta bio' : '') + ' sudah diperiksa, tapi tidak ada tautan preset yang cocok.'
+    : 'Deskripsi' + (s.bioChecked ? ' dan bio' : '') + ' sudah diperiksa. Komentar tidak bisa dibaca saat ini, jadi tautan di komentar mungkin terlewat.';
   return (
     <div className="findres">
-      <div className="vcard">
-        <div className="vcard__cover">
-          {v.cover ? <img src={v.cover} alt="" width="64" height="84" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : null}
-          <Icon name="film" size={22} />
+      <div className="vsum">
+        <div className="vsum__cover">
+          {v.cover ? <img src={v.cover} alt="" width="72" height="94" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : null}
+          <span className="vsum__dur">{fmtDuration(v.duration)}</span>
         </div>
-        <div className="vcard__body">
-          <p className="vcard__title">{v.title || 'Tanpa judul'}</p>
-          <p className="vcard__by">@{v.author.unique_id} · {fmtCount(v.stats.likes)} suka · {fmtCount(v.stats.comments)} komentar</p>
-          <a className="vcard__link" href={v.url} target="_blank" rel="noopener noreferrer">Buka di TikTok <Icon name="external" size={13} /></a>
+        <div className="vsum__main">
+          <p className="vsum__by">@{v.author.unique_id}</p>
+          <p className="vsum__title">{v.title || 'Tanpa judul'}</p>
+          <a className="vsum__link" href={v.url} target="_blank" rel="noopener noreferrer">Buka di TikTok <Icon name="external" size={13} /></a>
         </div>
       </div>
+
+      <dl className="vstats">
+        <div className="vstats__cell"><dt>Suka</dt><dd>{fmtCount(v.stats.likes)}</dd></div>
+        <div className="vstats__cell"><dt>Komentar</dt><dd>{fmtCount(v.stats.comments)}</dd></div>
+        <div className="vstats__cell"><dt>Diputar</dt><dd>{fmtCount(v.stats.plays)}</dd></div>
+      </dl>
+
+      {v.music && v.music.title ? (
+        <p className="sndchip">
+          <span className="sndchip__ic" aria-hidden="true"><Icon name="music" size={13} /></span>
+          <span className="sndchip__txt"><b>{v.music.title}</b>{v.music.author ? ' · ' + v.music.author : ''}</span>
+        </p>
+      ) : null}
 
       <div className="resbar">
         <h2 className="resbar__h">{n > 0 ? n + ' link preset ditemukan' : 'Link preset'}</h2>
@@ -630,18 +665,19 @@ function FindResult({ res, onCopy, onAgain }) {
       ) : (
         <StateCard
           icon="link"
-          title="Belum ada link preset di video ini"
+          title="Belum ada link preset"
           action={
             <button type="button" className="btn-ghost" onClick={onAgain}>
               <Icon name="search" size={15} /> Coba video lain
             </button>
           }
         >
-          {s.commentsOk
-            ? 'Deskripsi, komentar, balasan, dan bio sudah diperiksa, tetapi tidak ada tautan preset yang cocok.'
-            : 'Deskripsi dan bio sudah diperiksa. Komentar tidak bisa dibaca saat ini, jadi tautan di komentar mungkin terlewat.'}
+          {emptyMsg}
         </StateCard>
       )}
+      {n > 0 && !s.commentsOk ? (
+        <p className="notice notice--warn"><Icon name="info" size={15} /> Komentar tidak bisa dibaca saat ini, jadi hasil ini mungkin belum lengkap.</p>
+      ) : null}
     </div>
   );
 }

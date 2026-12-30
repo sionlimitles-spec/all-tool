@@ -1,9 +1,11 @@
 // Klien AM Finder: coba Pages Function dulu, lalu jatuh ke TikWM langsung
 // dari perangkat bila server sedang kena kuota IP Cloudflare.
 import {
-  TIKWM, KNOWN_IDS, TAG_GROUPS, normalizeTiktokUrl, buildFindResult, buildTemplateResult, pickReplyTargets,
-  toItem, matchSongs, tokensOf,
+  TIKWM, KNOWN_IDS, TAG_GROUPS, parseFindInput, hasAnyPreset, isAlightShare,
+  buildFindResult, buildTemplateResult, pickReplyTargets, toItem, matchSongs, tokensOf,
 } from './lib/amfind.js';
+
+const INVALID_MSG = 'Tautan atau ID tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/..., atau ID video 19 digit.';
 
 const SERVER_TIMEOUT = 34000;
 const GAP = 1150; // TikWM gratis: 1 permintaan per detik, per perangkat.
@@ -27,10 +29,6 @@ export function fmtDuration(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   const m = Math.floor(s / 60);
   return m + ':' + String(s % 60).padStart(2, '0');
-}
-
-export function isValidTiktokLink(raw) {
-  return !!normalizeTiktokUrl(raw);
 }
 
 /* ------------------------------- kecil-kecil ------------------------------ */
@@ -175,9 +173,9 @@ function makeDirect(signal) {
   return direct;
 }
 
-export async function clientFind(inputUrl, { signal, onStep } = {}) {
-  const url = normalizeTiktokUrl(inputUrl);
-  if (!url) throw appError('INVALID_URL', 'Tautan tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/...');
+export async function clientFind(rawInput, { signal, onStep } = {}) {
+  const inp = parseFindInput(rawInput);
+  if (!inp) throw appError('INVALID_URL', INVALID_MSG);
   const step = (s) => {
     if (onStep) onStep(s);
   };
@@ -185,13 +183,7 @@ export async function clientFind(inputUrl, { signal, onStep } = {}) {
   const t0 = Date.now();
 
   step('video');
-  let v;
-  try {
-    v = await direct('', { url, hd: 0 });
-  } catch (e) {
-    if (e.code === 'NETWORK' || e.code === 'ABORTED') throw e;
-    throw e;
-  }
+  const v = await direct('', { url: inp.url || inp.id, hd: 0 });
   if (!v || typeof v !== 'object') throw appError('VIDEO_NOT_FOUND', 'Video tidak ditemukan.');
   const id = String(v.id || v.video_id || '');
   const au = v.author || {};
@@ -203,9 +195,28 @@ export async function clientFind(inputUrl, { signal, onStep } = {}) {
   let comments = null;
   let commentsTotal = 0;
   try {
-    const c = await direct('comment/list', { url: videoUrl, count: 50, cursor: 0 });
-    comments = Array.isArray(c.comments) ? c.comments : [];
-    commentsTotal = Number(c.total) || comments.length;
+    const list = [];
+    const seen = new Set();
+    let cursor = 0;
+    for (let page = 0; page < 3; page++) {
+      const c = await direct('comment/list', { url: videoUrl, count: 50, cursor });
+      const items = Array.isArray(c.comments) ? c.comments : [];
+      if (!items.length) break;
+      let added = 0;
+      for (const x of items) {
+        const key = String(x.id || x.cid || '');
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        list.push(x);
+        added += 1;
+      }
+      commentsTotal = Number(c.total) || commentsTotal || list.length;
+      if (!added || list.length >= commentsTotal || c.hasMore === false) break;
+      const cur = Number(c.cursor);
+      cursor = Number.isFinite(cur) && cur > cursor ? cur : cursor + items.length;
+      if (Date.now() - t0 > 14000) break;
+    }
+    comments = list;
   } catch (e) {
     if (e.code === 'ABORTED') throw e;
     comments = null;
@@ -226,9 +237,13 @@ export async function clientFind(inputUrl, { signal, onStep } = {}) {
     }
   }
 
-  step('bio');
+  // Bio hanya diperiksa kalau deskripsi, komentar, dan balasan belum memuat preset.
+  const scan = { commentsTotal, replyThreads: targets.length, replyThreadsOk: repliesOk, bioChecked: false };
   let bio = '';
-  if (authorId && Date.now() - t0 < 20000) {
+  const soFar = buildFindResult({ v, comments, replies, bio: '', ms: 0, scan });
+  if (authorId && !hasAnyPreset(soFar) && Date.now() - t0 < 20000) {
+    step('bio');
+    scan.bioChecked = true;
     try {
       const u = await direct('user/info', { unique_id: authorId });
       bio = String((u && u.signature) || '');
@@ -239,7 +254,7 @@ export async function clientFind(inputUrl, { signal, onStep } = {}) {
   }
 
   step('done');
-  return buildFindResult({ v, comments, replies, bio, ms: Date.now() - t0, scan: { commentsTotal, replyThreads: targets.length, replyThreadsOk: repliesOk } });
+  return buildFindResult({ v, comments, replies, bio, ms: Date.now() - t0, scan });
 }
 
 export async function clientTemplate(cat, { signal } = {}) {
@@ -293,25 +308,49 @@ export async function clientSong(q, pool, { signal } = {}) {
 
 /* ------------------------------ API publik UI ----------------------------- */
 
-export async function findPresets(rawUrl, { signal, onStep } = {}) {
-  const url = normalizeTiktokUrl(rawUrl);
-  if (!url) throw appError('INVALID_URL', 'Tautan tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/...');
-  const lsKey = 'alltool.find.' + url;
+// Lengkapi preset Alight Motion dengan judul, sampul, dan ukuran dari halaman share-nya.
+async function withPresetMeta(d, signal) {
+  const list = (d && d.presets) || [];
+  const targets = list.filter((p) => p.kind === 'alight' && isAlightShare(p.url) && !(p.meta && p.meta.title)).slice(0, 3);
+  if (!targets.length) return d;
+  const metas = await Promise.all(
+    targets.map(async (p) => {
+      try {
+        const m = await serverCall('presetmeta', { url: p.url }, { signal });
+        if (!m || !m.ok) return null;
+        return { url: p.url, title: m.title || '', image: m.image || '', size: m.size || '', description: m.description || '' };
+      } catch (e) {
+        if (e && e.code === 'ABORTED') return null;
+        return null;
+      }
+    })
+  );
+  const byUrl = new Map(metas.filter(Boolean).map((m) => [m.url, m]));
+  if (!byUrl.size) return d;
+  return { ...d, presets: list.map((p) => (byUrl.has(p.url) ? { ...p, meta: byUrl.get(p.url) } : p)) };
+}
+
+export async function findPresets(rawInput, { signal, onStep } = {}) {
+  const inp = parseFindInput(rawInput);
+  if (!inp) throw appError('INVALID_URL', INVALID_MSG);
+  const lsKey = 'alltool.find.' + (inp.id || inp.url);
   if (!forceClient()) {
     const hit = lsGet(lsKey);
     if (hit) return { ...hit, via: 'cache' };
     try {
       if (onStep) onStep('video');
-      const d = await serverCall('find', { url }, { signal });
-      lsSet(lsKey, d, 6 * 3600 * 1000);
-      return { ...d, via: 'server' };
+      const d = await serverCall('find', inp.id ? { id: inp.id } : { url: inp.url }, { signal });
+      const full = await withPresetMeta(d, signal);
+      lsSet(lsKey, full, 6 * 3600 * 1000);
+      return { ...full, via: 'server' };
     } catch (e) {
       if (!canFallback(e)) throw e;
     }
   }
-  const d = await clientFind(url, { signal, onStep });
-  lsSet(lsKey, d, 6 * 3600 * 1000);
-  return { ...d, via: 'client' };
+  const d = await clientFind(rawInput, { signal, onStep });
+  const full = await withPresetMeta(d, signal);
+  lsSet(lsKey, full, 6 * 3600 * 1000);
+  return { ...full, via: 'client' };
 }
 
 export async function loadTemplate(cat, { signal } = {}) {
