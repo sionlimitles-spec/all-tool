@@ -333,7 +333,8 @@ async function withPresetMeta(d, signal) {
 export async function findPresets(rawInput, { signal, onStep } = {}) {
   const inp = parseFindInput(rawInput);
   if (!inp) throw appError('INVALID_URL', INVALID_MSG);
-  const lsKey = 'alltool.find.' + (inp.id || inp.url);
+  // v2: hasil lama (sebelum relay) tidak punya field origin, jadi jangan dipakai lagi.
+  const lsKey = 'alltool.find.v2.' + (inp.id || inp.url);
   if (!forceClient()) {
     const hit = lsGet(lsKey);
     if (hit) return { ...hit, via: 'cache' };
