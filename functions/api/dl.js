@@ -93,7 +93,8 @@ export async function onRequestGet(context) {
   const cr = res.headers.get('content-range');
   if (cr) h.set('Content-Range', cr);
   h.set('Accept-Ranges', 'bytes');
-  if (res.status === 200) h.set('Content-Disposition', 'attachment; filename="' + name + '"');
+  // Selalu attachment (termasuk balasan 206) supaya nama berkas dari ?n= dipakai browser.
+  h.set('Content-Disposition', 'attachment; filename="' + name + '"');
   h.set('Cache-Control', 'private, no-store');
   h.set('X-Content-Type-Options', 'nosniff');
   return new Response(res.body, { status: res.status, headers: h });
