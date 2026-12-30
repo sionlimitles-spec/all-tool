@@ -1,5 +1,6 @@
-// Sementara: inspeksi halaman TikTok dari jaringan Cloudflare. Akan dihapus.
+// Sementara: probe API komentar TikTok dari CF. Akan dihapus.
 const V = 'https://www.tiktok.com/@bayfprst/video/7696414248796294421';
+const AID = '7696414248796294421';
 const CHROME = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -8,27 +9,29 @@ const CHROME = {
   'sec-ch-ua-mobile': '?0',
   'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none', 'upgrade-insecure-requests': '1',
 };
-function count(h, n) { let c = 0, i = 0; for (;;) { i = h.indexOf(n, i); if (i < 0) break; c++; i += n.length; } return c; }
+const brief = (s) => s.slice(0, 180).replace(/\s+/g, ' ');
 export async function onRequest({ request }) {
-  const u = new URL(request.url);
-  const target = u.searchParams.get('v') || V;
-  const r = await fetch(target, { headers: CHROME, redirect: 'follow' });
-  const html = await r.text();
-  const m = html.match(/<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application\/json">([\s\S]*?)<\/script>/);
-  let info = { status: r.status, len: html.length, hasUni: !!m };
-  if (m) {
+  const out = {};
+  const r1 = await fetch(V, { headers: CHROME });
+  const html = await r1.text();
+  const sc = r1.headers.getSetCookie ? r1.headers.getSetCookie() : [];
+  out.page = { status: r1.status, len: html.length, cookies: sc.map((c) => c.split('=')[0]) };
+  const cookie = sc.map((c) => c.split(';')[0]).join('; ');
+  const api = 'https://www.tiktok.com/api/comment/list/?aweme_id=' + AID + '&count=20&cursor=0&aid=1988&app_language=en&app_name=tiktok_web&device_platform=web_pc&region=US';
+  const tryC = async (name, headers) => {
     try {
-      const j = JSON.parse(m[1]);
-      const ds = j.__DEFAULT_SCOPE__ || {};
-      info.scopeKeys = Object.keys(ds);
-      const item = ds['webapp.video-detail'] || {};
-      info.vdKeys = Object.keys(item);
-      const is = item.itemInfo && item.itemInfo.itemStruct;
-      if (is) { info.desc = String(is.desc || '').slice(0, 200); info.commentCount = is.stats && is.stats.commentCount; info.commentsInItem = Array.isArray(is.comments) ? is.comments.length : typeof is.comments; }
-      info.hasCommentList = JSON.stringify(ds['webapp.video-detail'] || {}).includes('"comments":[');
-      info.shareMeta = ds['webapp.share-meta'] ? Object.keys(ds['webapp.share-meta']) : null;
-    } catch (e) { info.parseErr = String(e).slice(0, 80); }
-  }
-  info.counts = { comment: count(html, 'comment'), cid: count(html, '"cid"'), text: count(html, '"text":"'), aweme: count(html, 'aweme_id') };
-  return Response.json(info, { headers: { 'Cache-Control': 'no-store' } });
+      const r = await fetch(api, { headers, redirect: 'follow' });
+      const t = await r.text();
+      out[name] = { status: r.status, len: t.length, head: brief(t) };
+    } catch (e) { out[name] = { err: String(e).slice(0, 80) }; }
+  };
+  await tryC('api_noCookie', { ...CHROME, Accept: 'application/json, text/plain, */*', Referer: V, 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin' });
+  await tryC('api_cookie', { ...CHROME, Accept: 'application/json, text/plain, */*', Referer: V, Cookie: cookie, 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin' });
+  // halaman mobile
+  try {
+    const r2 = await fetch('https://m.tiktok.com/v/' + AID + '.html', { headers: { ...CHROME, 'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } });
+    const t2 = await r2.text();
+    out.mobile = { status: r2.status, len: t2.length, cid: (t2.match(/"cid"/g) || []).length, commentList: t2.includes('"comments":[') };
+  } catch (e) { out.mobile = { err: String(e).slice(0, 60) }; }
+  return Response.json(out, { headers: { 'Cache-Control': 'no-store' } });
 }
