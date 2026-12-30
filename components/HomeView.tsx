@@ -173,7 +173,7 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
             <span className="section-head__meta">{videos.length} video pilihan</span>
           </div>
           <div className="rail">
-            {videos.slice(0, 10).map((v) => (
+            {videos.map((v) => (
               <Link key={v.id} href={`/am-finder?url=${encodeURIComponent(v.url)}`} className="tpl">
                 <span className="tpl__cover">
                   {v.cover ? (
