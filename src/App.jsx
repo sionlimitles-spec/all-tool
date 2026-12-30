@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Spinner, StateCard, SkeletonGrid, PresetSkeleton, useModalA11y } from './ui.jsx';
 import {
-  appError, fmtCount, fmtDuration, findPresets, loadTemplate, searchSongs,
+  appError, downloadMeta, fmtCount, fmtDuration, findPresets, loadTemplate, searchSongs,
 } from './api.js';
+import { detectPlatform, fmtBytes, platformLabel } from './lib/downloader.js';
 import { TEMPLATE_CATS, parseFindInput } from './lib/amfind.js';
 import seedData from './data/seed.json';
 
@@ -18,13 +19,18 @@ const CATEGORIES = [
 ];
 
 const CATALOG = [
-  { id: 'am-finder', name: 'AM Finder', cat: 'design', status: 'aktif', icon: 'spark', tone: 'teal', badge: 'Aktif', sub: 'Design · Finder Link & Template', foot: 'Gratis', kw: 'alight motion preset tiktok finder xml 5mb template link link preset' },
+  { id: 'am-finder', name: 'AM Finder', cat: 'design', status: 'aktif', icon: 'spark', tone: 'teal', badge: 'Aktif', href: '#/am-finder/link', sub: 'Design · Finder Link & Template', foot: 'Gratis', kw: 'alight motion preset tiktok finder xml 5mb template link link preset' },
   { id: 'palet', name: 'Palet Warna', cat: 'design', status: 'segera', icon: 'palette', tone: 'rose', sub: 'Design · untuk konten dan poster', kw: 'warna color palette desain' },
   { id: 'jadwal-anime', name: 'Jadwal Anime', cat: 'anime', status: 'segera', icon: 'film', tone: 'violet', sub: 'Anime · jadwal rilis mingguan', kw: 'anime jadwal rilis ongoing' },
   { id: 'komik', name: 'Komik Digital', cat: 'komik', status: 'segera', icon: 'book', tone: 'amber', sub: 'Komik · katalog dan baca', kw: 'komik manga manhwa baca' },
-  { id: 'downloader', name: 'Video Downloader', cat: 'downloader', status: 'segera', icon: 'download', tone: 'blue', sub: 'Downloader · simpan video publik', kw: 'download unduh video tiktok youtube' },
+  { id: 'downloader', name: 'Downloader', cat: 'downloader', status: 'aktif', icon: 'download', tone: 'blue', badge: 'Aktif', href: '#/downloader', sub: 'Downloader · video, audio, dan foto publik', foot: 'Gratis', kw: 'download unduh video tiktok youtube instagram pinterest douyin facebook mp3 mp4 foto' },
   { id: 'utility', name: 'Utility Harian', cat: 'utility', status: 'segera', icon: 'bolt', tone: 'green', sub: 'Utility · hitung dan konversi cepat', kw: 'utility kalkulator konversi alat' },
   { id: 'ai', name: 'AI Prompt Kit', cat: 'ai', status: 'segera', icon: 'spark', tone: 'violet', sub: 'AI Tools · kumpulan prompt siap pakai', kw: 'ai prompt chatgpt gambar video' },
+];
+
+const HOME_TOOLS = [
+  { label: 'AM Finder', icon: 'spark', tone: 'teal', hash: '#/am-finder/link', feature: true },
+  { label: 'Downloader', icon: 'download', tone: 'blue', hash: '#/downloader' },
 ];
 
 const QUICK = [
@@ -63,6 +69,9 @@ function parseHash() {
     }
     return { view: 'am-finder', mode: 'link', cat: 'populer' };
   }
+  if (parts[0] === 'downloader') {
+    return { view: 'downloader', mode: '', cat: '' };
+  }
   if (parts[0] === 'tools' || parts[0] === 'panduan' || parts[0] === 'profil') {
     return { view: parts[0], mode: '', cat: '' };
   }
@@ -85,7 +94,8 @@ const catLabel = (id) => (CATEGORIES.find((c) => c.id === id) || { label: 'Desig
 /* --------------------------------- header -------------------------------- */
 
 function Header({ view, onBack }) {
-  const isTool = view === 'am-finder';
+  const isTool = view === 'am-finder' || view === 'downloader';
+  const isDl = view === 'downloader';
   return (
     <header className="hdr">
       {isTool ? (
@@ -94,8 +104,8 @@ function Header({ view, onBack }) {
             <Icon name="back" size={20} />
           </button>
           <div className="brand__txt">
-            <p className="brand__name">AM Finder <span className="badge badge--teal">TOOL 01</span></p>
-            <p className="brand__sub">Preset Alight Motion</p>
+            <p className="brand__name">{isDl ? 'Downloader' : 'AM Finder'} <span className={'badge ' + (isDl ? 'badge--blue' : 'badge--teal')}>{isDl ? 'TOOL 02' : 'TOOL 01'}</span></p>
+            <p className="brand__sub">{isDl ? 'Simpan video & foto' : 'Preset Alight Motion'}</p>
           </div>
         </div>
       ) : (
@@ -118,7 +128,7 @@ function Header({ view, onBack }) {
 /* ---------------------------------- dock --------------------------------- */
 
 function Dock({ view }) {
-  const active = view === 'am-finder' ? 'home' : view;
+  const active = view === 'am-finder' || view === 'downloader' ? 'home' : view;
   return (
     <nav className="dock" aria-label="Navigasi utama">
       {NAV.map((n) => (
@@ -139,7 +149,7 @@ function CatalogGrid({ items, emptyText }) {
     <div className="cgrid">
       {items.map((t) =>
         t.status === 'aktif' ? (
-          <a key={t.id} className="ccard ccard--on" href="#/am-finder/link">
+          <a key={t.id} className="ccard ccard--on" href={t.href || '#/am-finder/link'}>
             <span className="ccard__top">
               <span className={'ccard__ic ccard__ic--' + t.tone}><Icon name={t.icon} size={22} /></span>
               <span className="ccard__badge ccard__badge--on">{t.badge}</span>
@@ -215,14 +225,16 @@ function HomeView({ go }) {
           <h2 className="sec__title" id="sec-cats">Tool &amp; Kategori</h2>
         </div>
         <div className="tiles">
-          <button type="button" className="tile tile--feature" onClick={() => go('#/am-finder/link')}>
-            <span className="tile__box">
-              <Icon name="spark" size={26} />
-              <span className="tile__dot" aria-hidden="true" />
-            </span>
-            <span className="tile__label">AM Finder</span>
-          </button>
-          {CATEGORIES.map((c) => (
+          {HOME_TOOLS.map((t) => (
+            <button key={t.hash} type="button" className={'tile tile--tool' + (t.feature ? ' tile--feature' : ' tile--blue')} onClick={() => go(t.hash)}>
+              <span className="tile__box">
+                <Icon name={t.icon} size={26} />
+                <span className="tile__dot" aria-hidden="true" />
+              </span>
+              <span className="tile__label">{t.label}</span>
+            </button>
+          ))}
+          {CATEGORIES.filter((c) => c.id !== 'downloader').map((c) => (
             <button key={c.id} type="button" className={'tile' + (filter === c.id ? ' tile--on' : '')} aria-pressed={filter === c.id} onClick={() => pickCat(c.id)}>
               <span className="tile__box"><Icon name={c.icon} size={24} /></span>
               <span className="tile__label">{c.label}</span>
@@ -1022,6 +1034,245 @@ function AMFinderView({ mode, cat, go, notify, onCopy, remember, poolRef }) {
 
 /* ---------------------------------- App ---------------------------------- */
 
+/* ------------------------------- Downloader ------------------------------- */
+
+const DL_KINDS = [
+  { id: 'video', label: 'Video' },
+  { id: 'audio', label: 'Audio' },
+  { id: 'image', label: 'Foto' },
+];
+
+function dlKindIcon(kind) {
+  if (kind === 'audio') return 'music';
+  if (kind === 'image') return 'image';
+  return 'play';
+}
+
+function DownloaderView({ notify }) {
+  const [input, setInput] = useState('');
+  const [st, setSt] = useState('idle');
+  const [res, setRes] = useState(null);
+  const [err, setErr] = useState(null);
+  const ctlRef = useRef(null);
+  const inputRef = useRef(null);
+  const liveRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      if (ctlRef.current) ctlRef.current.abort();
+    },
+    []
+  );
+
+  const detected = detectPlatform(input);
+
+  const run = async (raw) => {
+    const value = String(raw == null ? input : raw).trim();
+    if (!value) {
+      setRes(null);
+      setErr(appError('INVALID_URL', 'Tempel tautan video atau foto dulu.'));
+      setSt('error');
+      if (inputRef.current) inputRef.current.focus();
+      return;
+    }
+    if (ctlRef.current) ctlRef.current.abort();
+    const ctl = new AbortController();
+    ctlRef.current = ctl;
+    setRes(null);
+    setErr(null);
+    setSt('loading');
+    try {
+      const d = await downloadMeta(value, { signal: ctl.signal });
+      if (ctl.signal.aborted) return;
+      setRes(d);
+      setSt('done');
+      if (liveRef.current) liveRef.current.textContent = 'Format siap. ' + d.formats.length + ' pilihan untuk diunduh.';
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      setErr(e);
+      setSt('error');
+      if (liveRef.current) liveRef.current.textContent = 'Gagal mengambil format.';
+    }
+  };
+
+  const paste = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t && t.trim()) {
+        setInput(t.trim());
+        run(t.trim());
+      } else notify('Papan klip kosong.');
+    } catch (e) {
+      notify('Tidak bisa membaca papan klip. Tempel manual dengan menekan lama kolom.');
+    }
+  };
+
+  const groups = useMemo(() => {
+    if (!res) return [];
+    return DL_KINDS.map((k) => ({ ...k, items: res.formats.filter((f) => f.kind === k.id) })).filter((g) => g.items.length > 0);
+  }, [res]);
+
+  const plain = res && res.formats.some((f) => f.note === 'Tanpa suara');
+
+  return (
+    <div className="view">
+      <section className="tool-intro">
+        <p className="kicker">TOOL 02 · DOWNLOADER</p>
+        <h1 className="tool-title">Downloader</h1>
+        <p className="lead">Tempel tautan video atau foto publik, lalu pilih format yang mau disimpan. Platform dikenali otomatis dari tautannya.</p>
+      </section>
+
+      <form
+        className="findform"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run();
+        }}
+      >
+        <label className="kicker" htmlFor="dl-url">TEMPEL TAUTAN VIDEO ATAU FOTO</label>
+        <div className="inputrow">
+          <Icon name="link" size={18} />
+          <input
+            ref={inputRef}
+            id="dl-url"
+            name="dl-url"
+            type="url"
+            inputMode="url"
+            enterKeyHint="go"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            placeholder="Tempel tautan di sini…"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={st === 'loading'}
+            aria-describedby="dl-detect"
+          />
+          <button type="button" className="btn-paste" onClick={paste} disabled={st === 'loading'}>
+            <Icon name="clipboard" size={16} /> Tempel
+          </button>
+        </div>
+        <p className="hint" id="dl-detect" aria-live="polite">
+          {detected ? (
+            <>
+              Terdeteksi: <b>{platformLabel(detected)}</b>
+            </>
+          ) : input.trim() ? (
+            'Platform belum dikenali. Cek lagi tautannya.'
+          ) : (
+            'Didukung: TikTok, YouTube, Instagram, Pinterest, Douyin, Facebook.'
+          )}
+        </p>
+        <button type="submit" className="btn-primary" disabled={st === 'loading'}>
+          {st === 'loading' ? (
+            <>
+              <Spinner size={18} /> Mengambil format…
+            </>
+          ) : (
+            <>
+              <Icon name="search" size={18} /> Ambil Format
+            </>
+          )}
+        </button>
+      </form>
+
+      <p className="sr-only" aria-live="polite" ref={liveRef} role="status" />
+
+      {st === 'idle' ? (
+        <section className="guide-card" aria-labelledby="dl-how">
+          <h2 className="guide-card__title" id="dl-how">Cara pakai</h2>
+          <ol className="steps">
+            <li><b>Salin tautan</b> postingan publik dari aplikasi atau browser.</li>
+            <li><b>Tempel</b> di kolom atas, lalu tekan <b>Ambil Format</b>.</li>
+            <li><b>Pilih format</b> (MP4, MP3, atau foto), lalu tekan <b>Unduh</b>.</li>
+          </ol>
+          <p className="hint">Berkas diambil langsung dari server aslinya. Tidak ada video yang disimpan di server ini, jadi tautan unduhan berlaku sekitar 1 jam.</p>
+        </section>
+      ) : null}
+
+      {st === 'loading' ? (
+        <div className="state-card state-card--load" aria-busy="true">
+          <p className="state-title"><Spinner size={16} /> Membaca tautan…</p>
+          <p className="state-body">Mengambil judul, sampul, dan pilihan format dari {detected ? platformLabel(detected) : 'sumber'}. Biasanya 2–5 detik.</p>
+        </div>
+      ) : null}
+
+      {st === 'error' && err ? (
+        <div className="state-card state-card--bad" role="alert">
+          <p className="state-title">Belum bisa diunduh</p>
+          <p className="state-body">{err.message || 'Terjadi kesalahan. Coba lagi.'}</p>
+          <button type="button" className="btn-ghost" onClick={() => run()}>
+            <Icon name="refresh" size={16} /> Coba lagi
+          </button>
+        </div>
+      ) : null}
+
+      {st === 'done' && res ? (
+        <section className="findres downloader" aria-labelledby="dl-res">
+          <h2 className="sr-only" id="dl-res">Format yang bisa diunduh</h2>
+          <div className="vsum">
+            <div className="vsum__cover">
+              {res.thumbnail ? (
+                <img src={res.thumbnail} alt="" referrerPolicy="no-referrer" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+              ) : (
+                <Icon name="film" size={26} />
+              )}
+              {res.duration ? <span className="vsum__dur">{fmtDuration(res.duration)}</span> : null}
+            </div>
+            <div className="vsum__main">
+              {res.author ? <span className="vsum__by">{res.author}</span> : null}
+              <p className="vsum__title">{res.title || 'Tanpa judul'}</p>
+              <span className="dlplat"><span className="dlplat__dot" aria-hidden="true" />{res.platformLabel}</span>
+            </div>
+          </div>
+
+          {plain ? (
+            <p className="dlwarn" role="note">
+              <Icon name="info" size={15} />
+              <span>YouTube: hanya format bertanda <b>Ada suara</b> yang langsung bisa diputar. Format resolusi lebih tinggi <b>Tanpa suara</b>, bisa digabung lagi di editor video.</span>
+            </p>
+          ) : null}
+
+          {groups.map((g) => (
+            <div className="dgroup" key={g.id}>
+              <div className="resbar">
+                <h3 className="resbar__h">{g.label}</h3>
+                <span className="resbar__meta">{g.items.length} pilihan</span>
+              </div>
+              <ul className="dlist">
+                {g.items.map((f) => (
+                  <li className="dfmt" key={f.id}>
+                    <span className={'dfmt__ic dfmt__ic--' + f.kind} aria-hidden="true">
+                      <Icon name={dlKindIcon(f.kind)} size={18} />
+                    </span>
+                    <span className="dfmt__main">
+                      <span className="dfmt__label">{f.label}</span>
+                      {f.note || f.size ? (
+                        <span className="dfmt__meta">
+                          {f.note ? <span>{f.note}</span> : null}
+                          {f.note && f.size ? ' · ' : null}
+                          {f.size ? <span>{fmtBytes(f.size)}</span> : null}
+                        </span>
+                      ) : null}
+                    </span>
+                    <a className="dfmt__go" href={f.dl} download aria-label={'Unduh ' + f.label + (res.platformLabel ? ' dari ' + res.platformLabel : '')}>
+                      <Icon name="download" size={16} /> Unduh
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+
+          <p className="fineprint">
+            Ukuran bisa berbeda sedikit tergantung kualitas dari sumber. Kalau tombol Unduh tidak merespons, coba lagi beberapa detik, tautan CDN memang punya masa berlaku. Pakai untuk keperluan pribadi dan hormati hak kreator.
+          </p>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 export default function App() {
   const [route, setRoute] = useState(parseHash);
   const [toast, setToast] = useState('');
@@ -1114,6 +1365,7 @@ export default function App() {
         {view === 'panduan' ? <PanduanView /> : null}
         {view === 'profil' ? <ProfilView notify={notify} /> : null}
         {view === 'am-finder' ? <AMFinderView mode={route.mode} cat={route.cat} go={go} notify={notify} onCopy={copy} remember={remember} poolRef={poolRef} /> : null}
+        {view === 'downloader' ? <DownloaderView notify={notify} /> : null}
       </main>
       <Dock view={view} />
       <div className={'toast' + (toast ? ' is-on' : '')} role="status" aria-live="polite">{toast}</div>

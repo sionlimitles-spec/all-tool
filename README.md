@@ -1,13 +1,14 @@
 # ALLTOOL · AM Finder
 
 Web all-tool bertema gelap untuk mencari template atau preset Alight Motion dari video TikTok.
-Tahap sekarang: satu tool, AM Finder, di dalam web all-tool. Home berisi grid ubin tool; pilih AM Finder dulu, lalu muncul dua mode: **Finder Link** (tempel link TikTok) dan **Template** (jelajahi preset Alight Motion ala CapCut).
+Tahap sekarang: dua tool aktif (AM Finder dan Downloader) di dalam web all-tool. Home berisi grid ubin tool; pilih AM Finder dulu, lalu muncul dua mode: **Finder Link** (tempel link TikTok) dan **Template** (jelajahi preset Alight Motion ala CapCut).
 
 Live: https://all-tool-jbm.pages.dev
 
 ## Fitur
 
-- **Home**: grid ubin tool (AM Finder sebagai tool pertama, plus kategori lain seperti Anime, Komik, Downloader, Utility, Design, AI Tools), daftar tool, dan pencarian global.
+- **Home**: grid ubin tool (AM Finder sebagai tool pertama, Downloader sebagai tool kedua, plus kategori lain seperti Anime, Komik, Utility, Design, AI Tools), daftar tool, dan pencarian global.
+- **Downloader** (`#/downloader`): tempel tautan publik dari TikTok, YouTube, Instagram (Reels), Pinterest (foto), Douyin, atau Facebook. Platform dikenali otomatis dari tautannya, lalu muncul kartu info (sampul, judul, kreator, durasi) dan pilihan format dengan ukuran berkas: MP4, M4A, atau JPG. Tombol Unduh memakai `/api/dl` yang hanya meneruskan stream dari CDN resmi (tidak ada berkas yang disimpan di server).
 - **AM Finder, mode Finder Link**: tempel link TikTok (termasuk link pendek `vt.tiktok.com`) atau ID video 19 digit, lalu lihat info video (statistik, sound) dan link preset yang ditemukan dari deskripsi, komentar, balasan, dan bio kreator. Kartu preset menampilkan sumbernya (deskripsi, komentar, balasan kreator, bio), label jenis (Alight Motion, Google Drive, cermin, saluran WhatsApp), tag seperti `XML`/`5MB`, serta judul dan ukuran paket untuk share link Alight Motion.
 - **AM Finder, mode Template**: feed preset dari hashtag TikTok dengan chip kategori (Populer, XML, 5 MB, Tutorial, Trend) dan pencarian judul lagu.
 - **Cadangan berlapis**: server (TikWM, cache tepi) -> langsung dari perangkat -> data tersimpan di perangkat bila sumber gagal total.
@@ -21,6 +22,7 @@ Live: https://all-tool-jbm.pages.dev
 - `find` menyelesaikan link pendek (ikut redirect), mengambil metadata postingan (termasuk sound), membaca deskripsi, komentar berhalaman (maks. 3 halaman) dan balasan kreator, bio kreator bila belum ada link, lalu mengambil link preset (share `alightcreative.com`, `alight.link`, Google Drive, cermin, saluran WhatsApp, file XML) dan mengelompokkannya.
 - `presetmeta` mengambil judul, gambar, dan ukuran paket dari share link Alight Motion (og:title + og:image), lalu digabungkan ke kartu hasil.
 - Cache tepi (`caches.default`) dipakai untuk `find`, `template`, `song`, `songs`, dan `unduh` (5 sampai 15 menit; 6 jam untuk `unduh`).
+- Downloader: `functions/api/downloader.js` (`GET /api/downloader?url=`) dan `functions/api/dl.js` (`GET /api/dl?u=&n=`, proxy stream dengan allowlist host CDN). Pengenal tautan bersama ada di `src/lib/downloader.js`. Sumber tanpa API key (diuji 30 Des 2026): siputzx `/api/d/tiktok` (cadangan TikWM), clipto `/api/youtube`, siputzx `/api/d/socialdl` (Instagram), meta halaman pin Pinterest + cadangan 9xbuddy (foto), siputzx `/api/d/douyin`, siputzx `/api/d/facebook`.
 - Rate limit per IP: 30 permintaan per menit untuk `find`, 60 untuk aksi lain.
 
 ## Jalankan lokal
@@ -60,6 +62,15 @@ Cloudflare Pages, hubungkan repo ini:
 - Folder `functions/` di root terdeteksi otomatis sebagai Pages Function.
 
 Tidak ada environment variable atau secret yang dibutuhkan.
+
+## Batasan Downloader
+
+- YouTube: hanya format 360p (itag 18) yang sudah menyatu dengan suara. Resolusi lebih tinggi (1080p, 720p, 480p) dikirim tanpa suara dan diberi label "Tanpa suara".
+- Instagram: Reels dan postingan video tunggal. Postingan carousel dan akun privat belum didukung.
+- Pinterest: hanya pin foto (JPG resolusi asli dan 736px). Pin video belum didukung.
+- Douyin dan Facebook: label format mengikuti petunjuk dari sumber (kualitas atau nama berkas); ukuran bisa kosong bila CDN tidak mengirim Content-Length.
+- Semua sumber adalah API publik gratis tanpa jaminan ketersediaan. Bila sumber menolak, UI menampilkan pesan galat apa adanya dengan tombol Coba lagi.
+- Tautan unduhan CDN punya masa berlaku (sekitar 1 jam). Unduhan hanya untuk keperluan pribadi; hargai hak cipta kreator.
 
 ## Batasan
 

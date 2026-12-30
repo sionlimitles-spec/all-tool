@@ -3,6 +3,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { onRequest } from '../functions/api/amfind.js';
+import { onRequestGet as dlDownloader } from '../functions/api/downloader.js';
+import { onRequestGet as dlStream } from '../functions/api/dl.js';
 
 const root = path.resolve('dist');
 const port = Number(process.env.APP_PORT) || 8788;
@@ -25,7 +27,8 @@ http
       try {
         const headers = {};
         for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
-        const r = await onRequest({ request: new Request(u.href, { method: req.method, headers }), waitUntil() {} });
+        const fn = u.pathname === '/api/downloader' ? dlDownloader : u.pathname === '/api/dl' ? dlStream : onRequest;
+        const r = await fn({ request: new Request(u.href, { method: req.method, headers }), waitUntil() {} });
         res.writeHead(r.status, Object.fromEntries(r.headers.entries()));
         res.end(Buffer.from(await r.arrayBuffer()));
       } catch (e) {

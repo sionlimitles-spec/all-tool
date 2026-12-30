@@ -398,3 +398,43 @@ export async function searchSongs(q, pool, { signal } = {}) {
   }
   return clientSong(q, pool, { signal });
 }
+
+/* ------------------------------- Downloader ------------------------------- */
+
+// Ambil info + daftar format unduhan dari /api/downloader (Pages Function).
+export async function downloadMeta(raw, { signal } = {}) {
+  const text = String(raw || '').trim();
+  if (!text) throw appError('INVALID_URL', 'Tempel tautan video atau foto dulu.');
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 30000);
+  const relay = () => ctl.abort();
+  if (signal) {
+    if (signal.aborted) ctl.abort();
+    else signal.addEventListener('abort', relay);
+  }
+  try {
+    const res = await fetch('/api/downloader?url=' + encodeURIComponent(text), { signal: ctl.signal, headers: { Accept: 'application/json' } });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok || !data || data.ok === false) {
+      const err = appError((data && data.error) || 'HTTP_' + res.status, (data && data.message) || 'Server tidak menjawab dengan benar. Coba lagi.');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      if (signal && signal.aborted) throw abortError();
+      throw appError('TIMEOUT', 'Waktu tunggu habis. Coba lagi.');
+    }
+    if (e instanceof TypeError) throw appError('NETWORK', 'Tidak bisa terhubung ke server. Periksa koneksi lalu coba lagi.');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', relay);
+  }
+}
