@@ -1,37 +1,58 @@
-// Sementara: probe API komentar TikTok dari CF. Akan dihapus.
-const V = 'https://www.tiktok.com/@bayfprst/video/7696414248796294421';
-const AID = '7696414248796294421';
-const CHROME = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-  'sec-ch-ua': '"Chromium";v="131", "Not_A Brand";v="24"',
-  'sec-ch-ua-mobile': '?0',
-  'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none', 'upgrade-insecure-requests': '1',
+// Sementara: probe relay publik dari CF. Akan dihapus.
+const TW = 'https://www.tikwm.com/api/challenge/info?challenge_name=alightmotion';
+const enc = encodeURIComponent;
+const T = {
+  whateverorigin_o: ['https://whateverorigin.org/get?url=' + enc(TW), { headers: { Origin: 'https://all-tool-jbm.pages.dev' } }],
+  isogit: ['https://cors.isomorphic-git.org/' + TW, {}],
+  corsfix: ['https://proxy.corsfix.com/?' + TW, {}],
+  corsproxy_org: ['https://corsproxy.org/?' + enc(TW), {}],
+  htmldriven: ['https://cors-proxy.htmldriven.com/?url=' + enc(TW), {}],
+  bridged: ['https://cors.bridged.cc/' + TW, {}],
+  jsonp_afeld: ['https://jsonp.afeld.me/?url=' + enc(TW), {}],
+  codetabs_again: ['https://api.codetabs.com/v1/proxy?quest=' + enc(TW), {}],
+  google_gts: ['https://tikwm-com.translate.goog/api/challenge/info?challenge_name=alightmotion&_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en', {}],
+  allorigins_alt: ['https://api.allorigins.win/raw?url=' + enc(TW), { headers: { 'x-requested-with': 'XMLHttpRequest' } }],
+  corsanywhere: ['https://cors-anywhere.herokuapp.com/' + TW, {}],
+  proxy_cors_sh: ['https://proxy.cors.sh/' + TW, {}],
+  thingproxy2: ['https://thingproxy.freeboard.io/fetch/' + TW, {}],
+  // API TikTok lain (metadata/komentar)
+  tikdown: ['https://tikdown.org/getAjax?url=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  lovetik: ['https://lovetik.com/api/ajax/search?query=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  tikmate: ['https://api.tikmate.app/api/lookup?url=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  snapany: ['https://api.snapany.com/v1/extract?link=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  tiklydown2: ['https://api.tiklydown.eu.org/api/download?url=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  douyinwtf2: ['https://douyin.wtf/api?url=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  tikvip: ['https://api.tikvip.io/api?url=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421'), {}],
+  tiktokio: ['https://tiktokio.com/api/v1/tk-holder/?url=' + enc('https://www.tiktok.com/@bayfprst/video/7696414248796294421') + '&prefix=tiktokio.com', {}],
 };
-const brief = (s) => s.slice(0, 180).replace(/\s+/g, ' ');
-export async function onRequest({ request }) {
-  const out = {};
-  const r1 = await fetch(V, { headers: CHROME });
-  const html = await r1.text();
-  const sc = r1.headers.getSetCookie ? r1.headers.getSetCookie() : [];
-  out.page = { status: r1.status, len: html.length, cookies: sc.map((c) => c.split('=')[0]) };
-  const cookie = sc.map((c) => c.split(';')[0]).join('; ');
-  const api = 'https://www.tiktok.com/api/comment/list/?aweme_id=' + AID + '&count=20&cursor=0&aid=1988&app_language=en&app_name=tiktok_web&device_platform=web_pc&region=US';
-  const tryC = async (name, headers) => {
-    try {
-      const r = await fetch(api, { headers, redirect: 'follow' });
-      const t = await r.text();
-      out[name] = { status: r.status, len: t.length, head: brief(t) };
-    } catch (e) { out[name] = { err: String(e).slice(0, 80) }; }
-  };
-  await tryC('api_noCookie', { ...CHROME, Accept: 'application/json, text/plain, */*', Referer: V, 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin' });
-  await tryC('api_cookie', { ...CHROME, Accept: 'application/json, text/plain, */*', Referer: V, Cookie: cookie, 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin' });
-  // halaman mobile
+async function probe(url, opts = {}, timeout = 15000) {
+  const t0 = Date.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
   try {
-    const r2 = await fetch('https://m.tiktok.com/v/' + AID + '.html', { headers: { ...CHROME, 'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } });
-    const t2 = await r2.text();
-    out.mobile = { status: r2.status, len: t2.length, cid: (t2.match(/"cid"/g) || []).length, commentList: t2.includes('"comments":[') };
-  } catch (e) { out.mobile = { err: String(e).slice(0, 60) }; }
-  return Response.json(out, { headers: { 'Cache-Control': 'no-store' } });
+    const r = await fetch(url, { ...opts, signal: ctl.signal, redirect: 'follow' });
+    const text = await r.text();
+    return { status: r.status, ct: (r.headers.get('content-type') || '').slice(0, 22), len: text.length, ms: Date.now() - t0, head: text.slice(0, 130).replace(/\s+/g, ' ') };
+  } catch (e) {
+    return { err: String((e && e.name) || e) + ': ' + String((e && e.message) || '').slice(0, 50), ms: Date.now() - t0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export async function onRequest({ request }) {
+  const u = new URL(request.url);
+  const k = u.searchParams.get('k');
+  if (k !== 'all') {
+    if (!T[k]) return Response.json({ ok: false, keys: Object.keys(T) });
+    const [url, opts] = T[k];
+    return Response.json({ ok: true, k, r: await probe(url, opts) }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+  const out = {};
+  const keys = Object.keys(T);
+  for (let i = 0; i < keys.length; i += 10) {
+    const batch = keys.slice(i, i + 10);
+    const rs = await Promise.all(batch.map((kk) => probe(T[kk][0], T[kk][1])));
+    batch.forEach((kk, j) => (out[kk] = rs[j]));
+  }
+  return Response.json({ ok: true, out }, { headers: { 'Cache-Control': 'no-store' } });
 }
