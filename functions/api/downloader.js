@@ -216,7 +216,12 @@ async function youtube(href) {
     formats.push(mkf('v' + m.itag, 'video', 'mp4', 'MP4 ' + (m.qualityLabel || m.quality), m.url, 'Tanpa suara', m.contentLength));
   });
 
-  medias.filter((m) => m.type === 'audio' && /^audio\/mp4/.test(mime(m))).sort((a, b) => num(b.bitrate) - num(a.bitrate)).slice(0, 2).forEach((m) => {
+  // Sebagian video mengirim dua entri audio dengan itag sama (beda xtags): cukup satu.
+  const audioSeen = new Set();
+  medias.filter((m) => m.type === 'audio' && /^audio\/mp4/.test(mime(m))).sort((a, b) => num(b.bitrate) - num(a.bitrate)).forEach((m) => {
+    if (audioSeen.has(String(m.itag))) return;
+    audioSeen.add(String(m.itag));
+    if (audioSeen.size > 2) return;
     formats.push(mkf('a' + m.itag, 'audio', 'm4a', 'M4A ' + Math.max(1, Math.round(num(m.bitrate) / 1000)) + ' kbps', m.url, 'Audio saja', m.contentLength));
   });
 
@@ -507,8 +512,10 @@ function slug(s) {
 }
 
 // /api/dl?u=...&n=... untuk semua format. CDN yang mengikat IP (YouTube, Douyin) wajib lewat ini.
-function dlHref(url, name) {
-  return '/api/dl?u=' + enc(url) + '&n=' + enc(name);
+function dlHref(url, name, extra) {
+  let h = '/api/dl?u=' + enc(url) + '&n=' + enc(name);
+  if (extra) for (const k of Object.keys(extra)) h += '&' + k + '=' + enc(extra[k]);
+  return h;
 }
 
 async function handle(raw) {
@@ -536,6 +543,9 @@ async function handle(raw) {
 
   const mediaKey = slug(ytId(link.href) || pinId(link.href) || (link.href.match(/(\d{8,})/) || [])[1] || 'media');
 
+  // YouTube: sertakan ID video + itag supaya /api/dl bisa meminta URL segar dari Worker-nya sendiri.
+  const yt = link.platform === 'youtube' ? ytId(link.href) || mediaKey : '';
+
   const formats = info.formats.slice(0, 12);
   await Promise.all(formats.map(async (f) => {
     if (!f.size) f.size = await sizeOf(f.url);
@@ -552,7 +562,7 @@ async function handle(raw) {
       note: f.note,
       size: f.size || null,
       url: f.url,
-      dl: dlHref(f.url, name),
+      dl: dlHref(f.url, name, yt ? { yt, it: String(f.id).replace(/^\D+/, '') } : null),
     };
   });
 

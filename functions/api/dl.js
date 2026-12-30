@@ -45,6 +45,44 @@ function fail(status, code, message) {
   });
 }
 
+// URL googlevideo terikat ke IP keluar Worker yang memintanya, jadi URL dari /api/downloader
+// bisa ditolak (403) kalau /api/dl dilayani Worker dengan IP berbeda. Untuk YouTube, URL
+// segar diminta ulang dari Worker ini juga, baru dialirkan. URL lama hanya jadi cadangan.
+const CLIPTO = 'https://www.clipto.com/api/youtube';
+async function ytResolve(id, itag) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(CLIPTO, {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://www.clipto.com',
+        Referer: 'https://www.clipto.com/',
+        'User-Agent': UA,
+      },
+      body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=' + id }),
+    });
+    if (!r.ok) return '';
+    let j = null;
+    try {
+      j = await r.json();
+    } catch {
+      return '';
+    }
+    const list = j && Array.isArray(j.medias) ? j.medias : [];
+    const hit = list.find((m) => m && String(m.itag) === String(itag) && /^https:\/\//.test(String(m.url || '')));
+    if (!hit) return '';
+    const host = new URL(hit.url).hostname.toLowerCase();
+    return /(^|\.)googlevideo\.com$/.test(host) ? hit.url : '';
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function onRequestGet(context) {
   const u = new URL(context.request.url);
   const raw = u.searchParams.get('u') || '';
@@ -65,17 +103,40 @@ export async function onRequestGet(context) {
   if (/tiktokcdn|muscdn|tiktokv/.test(host)) headers.Referer = 'https://www.tiktok.com/';
   if (/cdninstagram|fbcdn/.test(host)) headers.Referer = 'https://www.instagram.com/';
 
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 20000);
-  let res;
-  try {
-    res = await fetch(target.toString(), { method: 'GET', headers, redirect: 'follow', signal: ctl.signal });
-  } catch {
-    ctl.abort();
-    return fail(504, 'UPSTREAM_TIMEOUT', 'CDN tidak menjawab. Coba lagi.');
+  // Timer hanya untuk fase koneksi; streaming tidak dibatalkan setelah header datang.
+  const run = async (href) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const out = await fetch(href, { method: 'GET', headers, redirect: 'follow', signal: ctl.signal });
+      clearTimeout(timer);
+      return out;
+    } catch {
+      ctl.abort();
+      return null;
+    }
+  };
+
+  const ytId = (u.searchParams.get('yt') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20);
+  const ytIt = (u.searchParams.get('it') || '').replace(/\D/g, '').slice(0, 4);
+  const isGoogle = /(^|\.)googlevideo\.com$/.test(host);
+  let res = null;
+  if (isGoogle && ytId && ytIt) {
+    const fresh = await ytResolve(ytId, ytIt);
+    if (fresh) res = await run(fresh);
   }
-  // Jangan batalkan streaming setelah header datang: timer hanya untuk fase koneksi.
-  clearTimeout(timer);
+  if (!res || !res.ok) {
+    // Belum dicoba dengan URL asli, atau URL segar ikut ditolak: coba URL dari parameter u.
+    if (res && res.body) {
+      try {
+        await res.body.cancel();
+      } catch {
+        /* abaikan */
+      }
+    }
+    res = await run(target.toString());
+  }
+  if (!res) return fail(504, 'UPSTREAM_TIMEOUT', 'CDN tidak menjawab. Coba lagi.');
 
   if (!res.ok || !res.body) {
     try {
