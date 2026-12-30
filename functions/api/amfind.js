@@ -50,21 +50,42 @@ function scheduled(fn) {
   return p;
 }
 
+// Relay di luar Cloudflare (Supabase Edge Function). URL + kunci dibaca dari env Worker,
+// tidak pernah ditulis di repo. Bila kosong, permintaan langsung ke TikWM.
+let RELAY = null;
+export function setTikwmRelay(cfg) {
+  RELAY = cfg && cfg.url ? { url: String(cfg.url), key: String(cfg.key || ''), anon: String(cfg.anon || '') } : null;
+}
+
+const DIRECT_HEADERS = {
+  'User-Agent': UA,
+  Accept: 'application/json, text/plain, */*',
+  'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+  Referer: 'https://www.tikwm.com/',
+};
+
+function relayHref(href) {
+  const u = new URL(RELAY.url);
+  u.searchParams.set('u', href);
+  return u.toString();
+}
+
+function relayHeaders() {
+  const h = { 'x-relay-key': RELAY.key, Accept: 'application/json' };
+  if (RELAY.anon) {
+    h.apikey = RELAY.anon;
+    h.Authorization = 'Bearer ' + RELAY.anon;
+  }
+  return h;
+}
+
 // Saat TIKWM diganti server uji yang mati, jangan buang waktu memutar ulang.
-async function rawTikwm(u, timeout) {
+async function rawUpstream(u, timeout, headers) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeout);
   let res;
   try {
-    res = await fetch(u, {
-      signal: ctl.signal,
-      headers: {
-        'User-Agent': UA,
-        Accept: 'application/json, text/plain, */*',
-        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
-        Referer: 'https://www.tikwm.com/',
-      },
-    });
+    res = await fetch(u, { signal: ctl.signal, headers });
   } catch (e) {
     clearTimeout(timer);
     const aborted = e && (e.name === 'AbortError' || e.name === 'TimeoutError');
@@ -89,16 +110,35 @@ async function rawTikwm(u, timeout) {
   return json.data;
 }
 
-async function tikwm(path, params, timeout = 9000) {
+function rawTikwm(href, timeout) {
+  return rawUpstream(href, timeout, DIRECT_HEADERS);
+}
+
+// Urutan sumber: relay (bila diatur) -> TikWM langsung. `track.origin` mencatat sumber pertama yang berhasil.
+async function tikwm(path, params, timeout = 9000, track) {
   const u = new URL(tikwmBase() + (path || ''));
   for (const [k, v] of Object.entries(params || {})) {
     if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, String(v));
   }
   const href = u.toString();
+  if (RELAY) {
+    try {
+      const data = await scheduled(() => rawUpstream(relayHref(href), timeout, relayHeaders()));
+      if (track && !track.origin) track.origin = 'relay';
+      return data;
+    } catch (e) {
+      // Relay mati total (timeout/jaringan): langsung lempar supaya tidak menunggu dua kali.
+      if (e instanceof UpstreamError && (e.kind === 'timeout' || e.kind === 'network')) throw e;
+      // Relay menolak/membatasi: coba TikWM langsung dengan sisa waktu lebih pendek.
+    }
+  }
+  const directTimeout = RELAY ? Math.min(timeout, 4000) : timeout;
   let attempt = 0;
   for (;;) {
     try {
-      return await scheduled(() => rawTikwm(href, timeout));
+      const data = await scheduled(() => rawTikwm(href, directTimeout));
+      if (track && !track.origin) track.origin = 'direct';
+      return data;
     } catch (e) {
       if (e instanceof UpstreamError && e.kind === 'limited' && attempt < 1) {
         attempt += 1;
@@ -160,32 +200,73 @@ async function mapLimit(items, limit, fn) {
 
 const INVALID_MSG = 'Tautan atau ID tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/..., atau ID video 19 digit.';
 
-// Komentar dibaca berhalaman (maks 3 halaman) sampai kuota waktu habis.
-async function readComments(videoUrl, fallbackTotal, deadline) {
+// Bukti dicari bertahap: komentar per halaman (maks 3), lalu balasan untuk thread yang
+// paling mungkin memuat tautan (komentar kreator / kata kunci preset). Begitu balasan
+// kreator sudah memuat tautan preset, thread lain tidak diambil lagi supaya hemat kuota
+// TikWM (1 permintaan per detik). Halaman komentar berikutnya baru dibaca bila belum ketemu.
+const MAX_COMMENT_PAGES = 3;
+const MAX_REPLY_THREADS = 4;
+
+async function collectEvidence(v, id, videoUrl, authorId, deadline, track) {
   const all = [];
   const seen = new Set();
+  const tried = new Set();
   let cursor = 0;
-  let total = fallbackTotal || 0;
-  for (let page = 0; page < 3; page++) {
-    const c = await tikwm('comment/list', { url: videoUrl, count: 50, cursor }, 8000);
+  let total = num(v.comment_count) || 0;
+  let replies = [];
+  let repliesOk = 0;
+  let threads = 0;
+  let commentsOk = false;
+
+  const hasAuthorPreset = () => {
+    const probe = buildFindResult({ v, comments: all, replies, bio: '', ms: 0, scan: {} });
+    return probe.presets.some((p) => p.from === 'author-reply' && p.kind !== 'channel');
+  };
+
+  for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
+    if (Date.now() > deadline) break;
+    let c;
+    try {
+      c = await tikwm('comment/list', { url: videoUrl, count: 50, cursor }, 8000, track);
+    } catch (e) {
+      if (!page) throw e;
+      break;
+    }
+    commentsOk = true;
     const list = Array.isArray(c.comments) ? c.comments : [];
-    if (!list.length) break;
-    let added = 0;
     for (const x of list) {
       const key = String(x.id || x.cid || '');
       if (key && seen.has(key)) continue;
       if (key) seen.add(key);
       all.push(x);
-      added++;
     }
     total = num(c.total) || total || all.length;
-    if (!added || all.length >= total) break;
+
+    let enough = false;
+    const targets = pickReplyTargets(all, authorId).filter((x) => !tried.has(String(x.c.id || x.c.cid || '')));
+    for (const x of targets) {
+      if (threads >= MAX_REPLY_THREADS || Date.now() > deadline) break;
+      tried.add(String(x.c.id || x.c.cid || ''));
+      threads += 1;
+      try {
+        const r = await tikwm('comment/reply', { video_id: id, comment_id: x.c.id, count: 50, cursor: 0 }, 8000, track);
+        repliesOk += 1;
+        replies = replies.concat(Array.isArray(r.comments) ? r.comments : []);
+      } catch {
+        /* thread ini gagal: lanjut ke thread berikutnya */
+      }
+      if (hasAuthorPreset()) {
+        enough = true;
+        break;
+      }
+    }
+    if (enough || !list.length || all.length >= total) break;
     const cur = num(c.cursor);
     cursor = cur > cursor ? cur : cursor + list.length;
     if (c.hasMore === false) break;
-    if (Date.now() > deadline) break;
   }
-  return { comments: all, total };
+
+  return { comments: commentsOk ? all : null, commentsTotal: total || all.length, replies, repliesOk, threads };
 }
 
 async function findPresets(rawInput) {
@@ -194,9 +275,10 @@ async function findPresets(rawInput) {
 
   const t0 = Date.now();
   const deadline = t0 + 17000;
+  const track = {};
   let v;
   try {
-    v = await tikwm('', { url: inp.url || inp.id, hd: 0 }, 9000);
+    v = await tikwm('', { url: inp.url || inp.id, hd: 0 }, 9000, track);
   } catch (e) {
     throw fallbackError(e);
   }
@@ -208,47 +290,31 @@ async function findPresets(rawInput) {
   if (!id) throw new ApiError(404, 'VIDEO_NOT_FOUND', 'Video tidak ditemukan.');
   const videoUrl = 'https://www.tiktok.com/@' + (authorId || 'user') + '/video/' + id;
 
-  let comments = null;
-  let commentsTotal = 0;
+  let ev;
   try {
-    const c = await readComments(videoUrl, num(v.comment_count), deadline);
-    comments = c.comments;
-    commentsTotal = c.total || c.comments.length;
+    ev = await collectEvidence(v, id, videoUrl, authorId, deadline, track);
   } catch {
-    comments = null;
+    ev = { comments: null, commentsTotal: num(v.comment_count), replies: [], repliesOk: 0, threads: 0 };
   }
-
-  let replies = [];
-  let repliesOk = 0;
-  const targets = comments ? pickReplyTargets(comments, authorId) : [];
-  if (targets.length) {
-    const replyResults = await mapLimit(targets, 1, async (x) => {
-      const r = await tikwm('comment/reply', { video_id: id, comment_id: x.c.id, count: 50, cursor: 0 }, 8000);
-      return Array.isArray(r.comments) ? r.comments : [];
-    });
-    for (const r of replyResults) {
-      if (r.ok) {
-        repliesOk++;
-        replies = replies.concat(r.value || []);
-      }
-    }
-  }
-
-  const scan = { commentsTotal, replyThreads: targets.length, replyThreadsOk: repliesOk, bioChecked: false };
+  const comments = ev.comments;
+  const replies = ev.replies;
+  const scan = { commentsTotal: ev.commentsTotal, replyThreads: ev.threads, replyThreadsOk: ev.repliesOk, bioChecked: false };
   let bio = '';
   // Bio hanya diperiksa kalau deskripsi + komentar + balasan belum memuat preset.
   const soFar = buildFindResult({ v, comments, replies, bio: '', ms: 0, scan });
   if (authorId && !hasAnyPreset(soFar) && Date.now() < deadline) {
     scan.bioChecked = true;
     try {
-      const u = await tikwm('user/info', { unique_id: authorId }, 4500);
+      const u = await tikwm('user/info', { unique_id: authorId }, 4500, track);
       bio = String((u && u.signature) || '');
     } catch {
       bio = '';
     }
   }
 
-  return buildFindResult({ v, comments, replies, bio, ms: Date.now() - t0, scan });
+  const out = buildFindResult({ v, comments, replies, bio, ms: Date.now() - t0, scan });
+  out.origin = track.origin || 'direct';
+  return out;
 }
 
 /* ------------------------------- preset meta ------------------------------ */
@@ -457,7 +523,11 @@ function cacheKeyFor(action, params) {
   return sp.toString();
 }
 
-export async function onRequest({ request, waitUntil }) {
+export async function onRequest({ request, waitUntil, env }) {
+  if (env) {
+    const ru = String(env.TIKWM_RELAY_URL || '').trim();
+    setTikwmRelay(ru ? { url: ru, key: String(env.TIKWM_RELAY_KEY || ''), anon: String(env.SUPABASE_ANON_KEY || '') } : null);
+  }
   const url = new URL(request.url);
   const params = url.searchParams;
   const action = String(params.get('action') || 'health').toLowerCase();
@@ -498,11 +568,12 @@ export async function onRequest({ request, waitUntil }) {
     if (action === 'health') {
       const t0 = Date.now();
       body = { ok: true, service: 'amfind', time: new Date().toISOString() };
+      const tr = {};
       try {
-        await tikwm('challenge/info', { challenge_name: 'alightmotion' }, 6000);
-        body.upstream = { reachable: true, ms: Date.now() - t0 };
+        await tikwm('challenge/info', { challenge_name: 'alightmotion' }, 6000, tr);
+        body.upstream = { reachable: true, via: tr.origin || 'direct', relay: !!RELAY, ms: Date.now() - t0 };
       } catch (e) {
-        body.upstream = { reachable: false, ms: Date.now() - t0, error: e instanceof UpstreamError ? e.kind : 'unknown' };
+        body.upstream = { reachable: false, relay: !!RELAY, ms: Date.now() - t0, error: e instanceof UpstreamError ? e.kind : 'unknown' };
       }
       status = 200;
     } else if (action === 'find') {
