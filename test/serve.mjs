@@ -5,7 +5,9 @@ import path from 'node:path';
 import { onRequest } from '../functions/api/amfind.js';
 
 const root = path.resolve('dist');
-const port = 8788;
+const port = Number(process.env.APP_PORT) || 8788;
+// Uji jalur cadangan: PORT=8789 BLOCK=1 node test/serve.mjs -> paksa sumber gagal total.
+if (process.env.BLOCK === '1') globalThis.__AMFIND_TIKWM_BASE__ = 'http://127.0.0.1:9/api/';
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

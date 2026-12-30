@@ -1,15 +1,16 @@
 # ALLTOOL · AM Finder
 
 Web all-tool bertema gelap untuk mencari template atau preset Alight Motion dari video TikTok.
-Tahap sekarang: satu tool, AM Finder, dengan tiga tab: Home, Finder link, dan Unduh.
+Tahap sekarang: satu tool, AM Finder, di dalam web all-tool. Home berisi grid ubin tool; pilih AM Finder dulu, lalu muncul dua mode: **Finder Link** (tempel link TikTok) dan **Template** (jelajahi preset Alight Motion ala CapCut).
 
 Live: https://all-tool-jbm.pages.dev
 
 ## Fitur
 
-- **Home**: feed kartu preset dari postingan TikTok populer (hashtag Alight Motion), pencarian judul lagu, dan chip kategori (Populer, XML, 5 MB, Tutorial, Trend).
-- **Finder link**: tempel link TikTok (termasuk link pendek `vt.tiktok.com`), lalu lihat link preset yang ditemukan dari deskripsi, komentar, balasan, dan bio kreator.
-- **Unduh**: daftar paket video + link preset siap salin atau unduh (XML, alight.link, Google Drive, dan lainnya).
+- **Home**: grid ubin tool (AM Finder sebagai tool pertama, plus kategori lain seperti Anime, Komik, Downloader, Utility, Design, AI Tools), daftar tool, dan pencarian global.
+- **AM Finder, mode Finder Link**: tempel link TikTok (termasuk link pendek `vt.tiktok.com`), lalu lihat link preset yang ditemukan dari deskripsi, komentar, balasan, dan bio kreator.
+- **AM Finder, mode Template**: feed preset dari hashtag TikTok dengan chip kategori (Populer, XML, 5 MB, Tutorial, Trend) dan pencarian judul lagu.
+- **Cadangan berlapis**: server (TikWM, cache tepi) -> langsung dari perangkat -> data tersimpan di perangkat bila sumber gagal total.
 - **Pratinjau**: sheet video dengan tombol putar, statistik, dan daftar link preset. Fallback ke tautan TikTok bila video tidak bisa diputar langsung.
 
 ## Cara kerja
@@ -41,6 +42,13 @@ SHOT_DIR=/tmp/shots-app node test/ui.mjs
 ```
 
 Harness CDP ini memeriksa viewport 360x800: overflow horizontal, tap target minimal 44px, focus trap dan Esc di sheet, state kosong/loading/error, serta error konsol.
+
+Uji jalur cadangan (perlu server kedua yang sengaja diblokir):
+
+```bash
+APP_PORT=8789 BLOCK=1 node test/serve.mjs &
+SHOT_DIR=/tmp/shots-fb node test/fallback.mjs
+```
 
 ## Deploy
 

@@ -1,1142 +1,1086 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { api, fmtCount, fmtDuration, isValidTiktokLink } from './api.js';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Icon, Spinner, StateCard, SkeletonGrid, PresetSkeleton, useModalA11y } from './ui.jsx';
 import {
-  Icon,
-  Spinner,
-  EmptyState,
-  ErrorState,
-  SkeletonGrid,
-  PresetSkeleton,
-  useModalA11y,
-} from './ui.jsx';
+  appError, fmtCount, fmtDuration, isValidTiktokLink, findPresets, loadTemplate, searchSongs,
+} from './api.js';
+import { TEMPLATE_CATS } from './lib/amfind.js';
+import seedData from './data/seed.json';
 
-const TABS = [
-  { id: 'home', label: 'Home', icon: 'home' },
-  { id: 'find', label: 'Finder', icon: 'link' },
-  { id: 'unduh', label: 'Unduh', icon: 'download' },
+/* --------------------------------- data ---------------------------------- */
+
+const CATEGORIES = [
+  { id: 'anime', label: 'Anime', icon: 'film' },
+  { id: 'komik', label: 'Komik', icon: 'book' },
+  { id: 'downloader', label: 'Downloader', icon: 'download' },
+  { id: 'utility', label: 'Utility', icon: 'wrench' },
+  { id: 'design', label: 'Design', icon: 'palette' },
+  { id: 'ai', label: 'AI Tools', icon: 'spark' },
 ];
 
-const CATS = [
-  { k: 'populer', t: 'Populer' },
-  { k: 'xml', t: 'XML' },
-  { k: '5mb', t: '5 MB' },
-  { k: 'tutorial', t: 'Tutorial' },
-  { k: 'trend', t: 'Trend' },
+const CATALOG = [
+  { id: 'am-finder', name: 'AM Finder', cat: 'design', status: 'aktif', icon: 'spark', tone: 'teal', badge: 'Aktif', sub: 'Design · Finder Link & Template', foot: 'Gratis', kw: 'alight motion preset tiktok finder xml 5mb template link link preset' },
+  { id: 'palet', name: 'Palet Warna', cat: 'design', status: 'segera', icon: 'palette', tone: 'rose', sub: 'Design · untuk konten dan poster', kw: 'warna color palette desain' },
+  { id: 'jadwal-anime', name: 'Jadwal Anime', cat: 'anime', status: 'segera', icon: 'film', tone: 'violet', sub: 'Anime · jadwal rilis mingguan', kw: 'anime jadwal rilis ongoing' },
+  { id: 'komik', name: 'Komik Digital', cat: 'komik', status: 'segera', icon: 'book', tone: 'amber', sub: 'Komik · katalog dan baca', kw: 'komik manga manhwa baca' },
+  { id: 'downloader', name: 'Video Downloader', cat: 'downloader', status: 'segera', icon: 'download', tone: 'blue', sub: 'Downloader · simpan video publik', kw: 'download unduh video tiktok youtube' },
+  { id: 'utility', name: 'Utility Harian', cat: 'utility', status: 'segera', icon: 'bolt', tone: 'green', sub: 'Utility · hitung dan konversi cepat', kw: 'utility kalkulator konversi alat' },
+  { id: 'ai', name: 'AI Prompt Kit', cat: 'ai', status: 'segera', icon: 'spark', tone: 'violet', sub: 'AI Tools · kumpulan prompt siap pakai', kw: 'ai prompt chatgpt gambar video' },
 ];
 
-const HIST_KEY = 'alltool.amfind.history.v2';
+const QUICK = [
+  { label: 'Cari dari Link', icon: 'link', tone: 'teal', hash: '#/am-finder/link' },
+  { label: 'Template Populer', icon: 'play', tone: 'violet', hash: '#/am-finder/template/populer' },
+  { label: 'Preset XML', icon: 'film', tone: 'amber', hash: '#/am-finder/template/xml' },
+  { label: 'Preset 5 MB', icon: 'layers', tone: 'blue', hash: '#/am-finder/template/5mb' },
+  { label: 'Tutorial', icon: 'book', tone: 'rose', hash: '#/am-finder/template/tutorial' },
+  { label: 'Sedang Trend', icon: 'bolt', tone: 'green', hash: '#/am-finder/template/trend' },
+];
 
-/* --------------------------------- helpers -------------------------------- */
+const NAV = [
+  { id: 'home', label: 'Home', icon: 'home', hash: '#/' },
+  { id: 'tools', label: 'Tools', icon: 'grid', hash: '#/tools' },
+  { id: 'panduan', label: 'Panduan', icon: 'book', hash: '#/panduan' },
+  { id: 'profil', label: 'Profil', icon: 'user', hash: '#/profil' },
+];
 
-function useFetch(action, params, enabled = true) {
-  const key = action + '|' + JSON.stringify(params || {});
-  const [state, setState] = useState({ status: enabled ? 'loading' : 'idle', data: null, error: null });
-  const [nonce, setNonce] = useState(0);
+const SEED_DATE = (() => {
+  try {
+    return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(seedData.builtAt));
+  } catch {
+    return 'terakhir';
+  }
+})();
 
-  useEffect(() => {
-    if (!enabled) {
-      setState({ status: 'idle', data: null, error: null });
-      return undefined;
+/* -------------------------------- routing -------------------------------- */
+
+function parseHash() {
+  const h = typeof location !== 'undefined' ? location.hash : '';
+  const parts = h.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (parts[0] === 'am-finder') {
+    if (parts[1] === 'template') {
+      const cat = TEMPLATE_CATS.some((c) => c.id === parts[2]) ? parts[2] : 'populer';
+      return { view: 'am-finder', mode: 'template', cat };
     }
-    const ctl = new AbortController();
-    let alive = true;
-    setState({ status: 'loading', data: null, error: null });
-    api(action, params, { signal: ctl.signal })
-      .then((d) => {
-        if (alive) setState({ status: 'ok', data: d, error: null });
-      })
-      .catch((e) => {
-        if (!alive || (e && e.code === 'ABORTED')) return;
-        setState({ status: 'error', data: null, error: e });
-      });
-    return () => {
-      alive = false;
-      ctl.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, nonce]);
-
-  const retry = useCallback(() => setNonce((n) => n + 1), []);
-  return { ...state, retry };
-}
-
-async function copyText(text) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    /* lanjut ke cara lama */
+    return { view: 'am-finder', mode: 'link', cat: 'populer' };
   }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.top = '-1000px';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
+  if (parts[0] === 'tools' || parts[0] === 'panduan' || parts[0] === 'profil') {
+    return { view: parts[0], mode: '', cat: '' };
   }
+  return { view: 'home', mode: '', cat: '' };
 }
 
-function prettyUrl(u) {
-  const s = String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
-  if (s.length <= 48) return s;
-  return s.slice(0, 30) + '…' + s.slice(-14);
+function filterCatalog(items, filter, q) {
+  const tokens = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((t) => {
+    // Saat mencari, abaikan filter kategori supaya tool tetap ketemu walau kategori lain sedang dipilih.
+    if (!tokens.length && filter && filter !== 'semua' && t.cat !== filter) return false;
+    if (!tokens.length) return true;
+    const hay = (t.name + ' ' + t.sub + ' ' + t.kw + ' ' + t.cat).toLowerCase();
+    return tokens.every((tok) => hay.includes(tok));
+  });
 }
 
-// Link Google Drive diubah ke endpoint unduh langsung. Link lain dibuka apa adanya.
-function downloadHref(p) {
-  const m = /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/.exec(p.url || '');
-  if (p.kind === 'drive' && m) return 'https://drive.google.com/uc?export=download&id=' + m[1];
-  return p.url;
-}
+const catLabel = (id) => (CATEGORIES.find((c) => c.id === id) || { label: 'Design' }).label;
 
-function loadHistory() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
-    return Array.isArray(raw) ? raw.slice(0, 6) : [];
-  } catch {
-    return [];
-  }
-}
+/* --------------------------------- header -------------------------------- */
 
-function pushHistory(entry) {
-  try {
-    const cur = loadHistory().filter((x) => x.url !== entry.url);
-    cur.unshift(entry);
-    localStorage.setItem(HIST_KEY, JSON.stringify(cur.slice(0, 6)));
-  } catch {
-    /* penyimpanan bisa dimatikan */
-  }
-}
-
-/* --------------------------------- atoms ---------------------------------- */
-
-function Avatar({ src, name, size = 34 }) {
-  const [bad, setBad] = useState(false);
-  const initial = String(name || '?').trim().charAt(0).toUpperCase() || '?';
+function Header({ view, onBack }) {
+  const isTool = view === 'am-finder';
   return (
-    <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
-      {src && !bad ? <img src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} /> : initial}
-    </span>
-  );
-}
-
-function Chip({ active, onClick, children, ...rest }) {
-  return (
-    <button type="button" className={'chip' + (active ? ' is-on' : '')} aria-pressed={active} onClick={onClick} {...rest}>
-      {children}
-    </button>
-  );
-}
-
-function VideoCard({ item, onOpen }) {
-  const [bad, setBad] = useState(false);
-  return (
-    <button
-      type="button"
-      className="tcard"
-      onClick={() => onOpen(item)}
-      aria-label={'Lihat video dan cari preset: ' + (item.title || 'video TikTok oleh @' + item.author.unique_id)}
-    >
-      <span className="tcard__cover">
-        {item.cover && !bad ? (
-          <img src={item.cover} alt="" width="264" height="330" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBad(true)} />
-        ) : (
-          <span className="tcard__noimg">
-            <Icon name="play" size={26} />
+    <header className="hdr">
+      {isTool ? (
+        <div className="hdr__left">
+          <button type="button" className="icon-btn icon-btn--line" onClick={onBack} aria-label="Kembali ke Home">
+            <Icon name="back" size={20} />
+          </button>
+          <div className="brand__txt">
+            <p className="brand__name">AM Finder <span className="badge badge--teal">TOOL 01</span></p>
+            <p className="brand__sub">Preset Alight Motion</p>
+          </div>
+        </div>
+      ) : (
+        <a className="brand" href="#/" aria-label="ALLTOOL, kembali ke Home">
+          <span className="brand__logo"><Icon name="spark" size={21} filled /></span>
+          <span className="brand__txt">
+            <span className="brand__name">ALLTOOL <span className="badge badge--teal">BETA</span></span>
+            <span className="brand__sub">All tool, satu tempat</span>
           </span>
-        )}
-        <span className="tcard__shade" aria-hidden="true" />
-        <span className="tcard__stat tcard__stat--play">
-          <Icon name="play" size={12} />
-          {fmtCount(item.stats.plays)}
-        </span>
-        {item.duration ? <span className="tcard__stat tcard__stat--dur">{fmtDuration(item.duration)}</span> : null}
-        <span className="tcard__cta" aria-hidden="true">
-          <Icon name="search" size={15} />
-          Lihat preset
-        </span>
-      </span>
-      <span className="tcard__body">
-        <span className="tcard__title">{item.title || 'Tanpa judul'}</span>
-        <span className="tcard__meta">
-          <span className="tcard__author">@{item.author.unique_id}</span>
-          <span className="tcard__likes">
-            <Icon name="heart" size={13} />
-            {fmtCount(item.stats.likes)}
-          </span>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-const KIND_ICON = { alight: 'link', drive: 'drive', mirror: 'link' };
-
-function PresetItem({ p, onCopy }) {
-  const isDrive = p.kind === 'drive';
-  return (
-    <li className="preset">
-      <div className="preset__top">
-        <span className={'plabel plabel--' + p.kind}>
-          <Icon name={KIND_ICON[p.kind] || 'link'} size={14} />
-          {p.label}
-        </span>
-        {p.tags && p.tags.length
-          ? p.tags.map((t) => (
-              <span className={'ptag' + (t === '5MB' ? ' ptag--5mb' : '')} key={t}>
-                {t}
-              </span>
-            ))
-          : null}
-      </div>
-      {p.note ? <p className="preset__note">{p.note}</p> : null}
-      <p className="preset__url" title={p.url}>
-        {prettyUrl(p.url)}
-      </p>
-      <p className="preset__meta">
-        Dari {p.fromLabel}
-        {p.author && p.author.unique_id ? ' · @' + p.author.unique_id : ''}
-        {p.likes ? ' · ' + fmtCount(p.likes) + ' suka' : ''}
-      </p>
-      <div className="preset__acts">
-        <a className="btn btn-primary btn-sm" href={downloadHref(p)} target="_blank" rel="noopener noreferrer nofollow">
-          <Icon name={isDrive ? 'download' : 'external'} size={16} />
-          {isDrive ? 'Unduh file' : 'Buka link'}
         </a>
-        <button type="button" className="btn btn-soft btn-sm" onClick={() => onCopy(p.url)}>
-          <Icon name="copy" size={16} />
-          Salin
-        </button>
+      )}
+      <div className="hdr__right">
+        <a className="pill-acct" href="#/profil" aria-label="Profil: Tamu"><span className="pill-acct__ava" aria-hidden="true">S</span>Tamu</a>
+        {isTool ? null : <span className="pill-plan"><span className="dot" aria-hidden="true" />GRATIS</span>}
       </div>
-    </li>
+    </header>
   );
 }
 
-function ScanLine({ scan }) {
-  if (!scan) return null;
-  const parts = [];
-  parts.push(scan.commentsRead + ' dari ' + scan.commentsTotal + ' komentar dibaca');
-  if (scan.repliesRead) parts.push(scan.repliesRead + ' balasan diperiksa');
-  if (scan.ms) parts.push((scan.ms / 1000).toFixed(1).replace('.', ',') + ' detik');
+/* ---------------------------------- dock --------------------------------- */
+
+function Dock({ view }) {
+  const active = view === 'am-finder' ? 'home' : view;
   return (
-    <p className="scanline">
-      <Icon name="info" size={14} />
-      <span>
-        {parts.join(' · ')}
-        {scan.commentsOk === false ? ' · komentar tidak bisa dibaca saat ini' : ''}
-      </span>
-    </p>
+    <nav className="dock" aria-label="Navigasi utama">
+      {NAV.map((n) => (
+        <a key={n.id} href={n.hash} className={'dock__item' + (active === n.id ? ' is-on' : '')} aria-current={active === n.id ? 'page' : undefined}>
+          <Icon name={n.icon} size={21} />
+          <span>{n.label}</span>
+        </a>
+      ))}
+    </nav>
   );
 }
 
-function PresetResults({ data, onCopy, emptyNote }) {
-  const presets = data.presets || [];
-  if (presets.length) {
-    return (
-      <>
-        <ul className="plist">
-          {presets.map((p) => (
-            <PresetItem p={p} key={p.url} onCopy={onCopy} />
-          ))}
-        </ul>
-        <ScanLine scan={data.scan} />
-      </>
-    );
-  }
+/* ------------------------------- katalog UI ------------------------------- */
+
+function CatalogGrid({ items, emptyText }) {
+  if (!items.length) return <p className="empty-line">{emptyText}</p>;
   return (
-    <>
-      <EmptyState icon="link" title="Belum ada link preset yang ketemu">
-        {data.video && data.video.title && /bio/i.test(data.video.title)
-          ? 'Video ini menyebut preset ada di bio. Bio kreator belum bisa dibaca dari sini. '
-          : ''}
-        {emptyNote || 'Coba buka komentar video di TikTok, atau pilih video lain di Home.'}
-      </EmptyState>
-      <ScanLine scan={data.scan} />
-    </>
+    <div className="cgrid">
+      {items.map((t) =>
+        t.status === 'aktif' ? (
+          <a key={t.id} className="ccard ccard--on" href="#/am-finder/link">
+            <span className="ccard__top">
+              <span className={'ccard__ic ccard__ic--' + t.tone}><Icon name={t.icon} size={22} /></span>
+              <span className="ccard__badge ccard__badge--on">{t.badge}</span>
+            </span>
+            <span className="ccard__name">{t.name}</span>
+            <span className="ccard__sub">{t.sub}</span>
+            <span className="ccard__foot ccard__foot--on">{t.foot}</span>
+          </a>
+        ) : (
+          <article key={t.id} className="ccard" aria-label={t.name + ', segera hadir'}>
+            <span className="ccard__top">
+              <span className={'ccard__ic ccard__ic--' + t.tone}><Icon name={t.icon} size={22} /></span>
+              <span className="ccard__badge">Segera</span>
+            </span>
+            <span className="ccard__name">{t.name}</span>
+            <span className="ccard__sub">{t.sub}</span>
+            <span className="ccard__foot">Belum dibangun</span>
+          </article>
+        )
+      )}
+    </div>
   );
 }
 
-/* ------------------------------ preview sheet ----------------------------- */
-
-function PreviewSheet({ item, onClose, notify }) {
-  const ref = useRef(null);
-  useModalA11y(ref, onClose, true);
-  const hasPre = Array.isArray(item.presets);
-  const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState(() =>
-    hasPre ? { status: 'ok', data: { presets: item.presets, scan: item.scan || null }, error: null } : { status: 'loading', data: null, error: null }
+function ToolSearch({ q, setQ, label = 'Cari tool' }) {
+  return (
+    <div className="searchbar" role="search">
+      <Icon name="search" size={18} />
+      <input
+        id="tool-search"
+        name="tool-search"
+        type="search"
+        enterKeyHint="search"
+        placeholder="Cari tool…"
+        aria-label={label}
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+      />
+      {q ? (
+        <button type="button" className="searchbar__x" onClick={() => setQ('')} aria-label="Hapus pencarian">
+          <Icon name="x" size={16} />
+        </button>
+      ) : null}
+    </div>
   );
-  const [playing, setPlaying] = useState(false);
-  const [videoBad, setVideoBad] = useState(false);
-  const [imgBad, setImgBad] = useState(false);
+}
 
-  useEffect(() => {
-    if (hasPre) return undefined;
-    const ctl = new AbortController();
-    let alive = true;
-    setState({ status: 'loading', data: null, error: null });
-    api('find', { url: item.url }, { signal: ctl.signal })
-      .then((d) => {
-        if (alive) setState({ status: 'ok', data: d, error: null });
-      })
-      .catch((e) => {
-        if (!alive || (e && e.code === 'ABORTED')) return;
-        setState({ status: 'error', data: null, error: e });
-      });
-    return () => {
-      alive = false;
-      ctl.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.url, nonce, hasPre]);
+/* --------------------------------- home ---------------------------------- */
 
-  const v = (state.data && state.data.video) || null;
-  const title = (v && v.title) || item.title || 'Video TikTok';
-  const author = (v && v.author) || item.author;
-  const stats = (v && v.stats) || item.stats;
-  const cover = (v && v.cover) || item.cover;
-  const play = (v && v.play) || item.play || '';
-  const music = (v && v.music) || item.music || {};
-  const dur = (v && v.duration) || item.duration;
-  const canPlay = !!play && !videoBad;
+function HomeView({ go }) {
+  const [filter, setFilter] = useState('semua');
+  const [q, setQ] = useState('');
 
-  const onCopy = async (url) => {
-    const ok = await copyText(url);
-    notify(ok ? 'Link disalin ke clipboard' : 'Gagal menyalin, salin manual dari alamat di atas');
+  const pickCat = (id) => {
+    setFilter((cur) => (cur === id ? 'semua' : id));
+    setQ('');
+    requestAnimationFrame(() => {
+      const el = document.getElementById('katalog');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
+  const visible = useMemo(() => filterCatalog(CATALOG, filter, q), [filter, q]);
+  const onlySoon = visible.length > 0 && visible.every((t) => t.status !== 'aktif');
+
   return (
-    <div className="sheet-wrap">
-      <button type="button" className="sheet-backdrop" aria-label="Tutup pratinjau" onClick={onClose} tabIndex={-1} />
-      <section className="sheet" role="dialog" aria-modal="true" aria-labelledby="pv-title" ref={ref} tabIndex={-1}>
-        <div className="sheet__head">
-          <span className="sheet__grab" aria-hidden="true" />
-          <p className="eyebrow">Pratinjau</p>
-          <button type="button" className="iconbtn" onClick={onClose} aria-label="Tutup pratinjau" data-autofocus>
-            <Icon name="x" size={20} />
+    <div className="view">
+      <section className="sec sec--first" aria-labelledby="sec-cats">
+        <div className="sec__hd">
+          <h2 className="sec__title" id="sec-cats">Tool &amp; Kategori</h2>
+        </div>
+        <div className="tiles">
+          <button type="button" className="tile tile--feature" onClick={() => go('#/am-finder/link')}>
+            <span className="tile__box">
+              <Icon name="spark" size={26} />
+              <span className="tile__dot" aria-hidden="true" />
+            </span>
+            <span className="tile__label">AM Finder</span>
           </button>
+          {CATEGORIES.map((c) => (
+            <button key={c.id} type="button" className={'tile' + (filter === c.id ? ' tile--on' : '')} aria-pressed={filter === c.id} onClick={() => pickCat(c.id)}>
+              <span className="tile__box"><Icon name={c.icon} size={24} /></span>
+              <span className="tile__label">{c.label}</span>
+            </button>
+          ))}
         </div>
+      </section>
 
-        <div className="sheet__scroll">
-          <div className="pv-cover">
-            {playing && canPlay ? (
-              <video
-                className="pv-video"
-                src={play}
-                poster={cover || undefined}
-                controls
-                autoPlay
-                playsInline
-                width="360"
-                height="480"
-                onError={() => {
-                  setVideoBad(true);
-                  setPlaying(false);
-                }}
-              />
-            ) : (
-              <>
-                {cover && !imgBad ? (
-                  <img src={cover} alt="" width="360" height="225" decoding="async" referrerPolicy="no-referrer" onError={() => setImgBad(true)} />
-                ) : (
-                  <span className="pv-cover__noimg">
-                    <Icon name="play" size={34} />
-                  </span>
-                )}
-                <span className="pv-cover__shade" aria-hidden="true" />
-                {canPlay ? (
-                  <button type="button" className="pv-playbtn" onClick={() => setPlaying(true)} aria-label="Putar video di sini">
-                    <Icon name="play" size={26} />
-                  </button>
-                ) : null}
-                {dur ? <span className="pv-cover__dur">{fmtDuration(dur)}</span> : null}
-                <div className="pv-cover__author">
-                  <Avatar src={author.avatar} name={author.nickname || author.unique_id} size={36} />
-                  <span>
-                    <span className="pv-name">{author.nickname || author.unique_id}</span>
-                    <span className="pv-id">@{author.unique_id}</span>
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-
-          {videoBad ? (
-            <p className="fine">
-              Video tidak bisa diputar langsung di sini. Pakai tombol Buka di TikTok di bawah.
-            </p>
-          ) : null}
-
-          <h2 className="pv-title" id="pv-title">
-            {title}
-          </h2>
-
-          <div className="pv-stats">
-            <div className="pv-stat">
-              <span className="pv-stat__n">{fmtCount(stats.plays)}</span>
-              <span className="pv-stat__l">Tayangan</span>
-            </div>
-            <div className="pv-stat">
-              <span className="pv-stat__n">{fmtCount(stats.likes)}</span>
-              <span className="pv-stat__l">Suka</span>
-            </div>
-            <div className="pv-stat">
-              <span className="pv-stat__n">{fmtCount(stats.comments)}</span>
-              <span className="pv-stat__l">Komentar</span>
-            </div>
-          </div>
-
-          {music.title ? (
-            <p className="pv-music">
-              <Icon name="music" size={15} />
-              <span>{music.title}</span>
-              {music.author ? <span className="pv-music__by"> · {music.author}</span> : null}
-            </p>
-          ) : null}
-
-          <div className="pv-acts">
-            <a className="btn btn-soft btn-block" href={item.url} target="_blank" rel="noopener noreferrer">
-              <Icon name="external" size={17} />
-              Buka di TikTok
+      <section className="sec" aria-labelledby="sec-quick">
+        <div className="sec__hd">
+          <h2 className="sec__title" id="sec-quick">Mulai Cepat</h2>
+        </div>
+        <div className="qlist">
+          {QUICK.map((it) => (
+            <a key={it.label} className="qitem" href={it.hash}>
+              <span className={'qitem__ic qitem__ic--' + it.tone}><Icon name={it.icon} size={19} /></span>
+              <span className="qitem__label">{it.label}</span>
             </a>
-          </div>
-
-          <div className="pv-sec">
-            <div className="sec-head">
-              <h3>Link preset</h3>
-              {state.status === 'loading' ? (
-                <span className="scanning">
-                  <Spinner size={14} />
-                  Memindai
-                </span>
-              ) : null}
-              {state.status === 'ok' ? <span className="countpill">{state.data.presets.length} link</span> : null}
-            </div>
-
-            {state.status === 'loading' ? (
-              <>
-                <p className="hint">Membaca deskripsi, komentar, dan balasan video ini. Bisa beberapa detik.</p>
-                <PresetSkeleton />
-              </>
-            ) : null}
-
-            {state.status === 'error' ? <ErrorState error={state.error} onRetry={() => setNonce((n) => n + 1)} /> : null}
-
-            {state.status === 'ok' ? <PresetResults data={state.data} onCopy={onCopy} /> : null}
-          </div>
-
-          <p className="fine">
-            Diambil dari teks publik video: deskripsi, komentar, dan balasan yang dikembalikan sumber data. Jumlah komentar yang
-            terbaca bisa terbatas.
-          </p>
+          ))}
         </div>
+        <a className="more" href="#/am-finder/template/populer">Lihat semua template <Icon name="chevron" size={14} /></a>
+      </section>
+
+      <section className="sec" id="katalog" aria-labelledby="sec-katalog">
+        <div className="sec__hd">
+          <h2 className="sec__title" id="sec-katalog">Katalog Tool</h2>
+        </div>
+        <p className="sec__sub">Pilih tool yang kamu butuhkan. Tool bertanda Segera belum dibangun.</p>
+        <ToolSearch q={q} setQ={setQ} />
+        {filter !== 'semua' ? (
+          <div className="filterbar">
+            <span className="filterbar__chip">
+              Kategori: {catLabel(filter)}
+              <button type="button" onClick={() => setFilter('semua')} aria-label="Hapus filter kategori"><Icon name="x" size={13} /></button>
+            </span>
+          </div>
+        ) : null}
+        <CatalogGrid
+          items={visible}
+          emptyText={q ? 'Tidak ada tool yang cocok dengan pencarianmu.' : 'Belum ada tool di kategori ini.'}
+        />
+        {onlySoon ? <p className="hint hint--foot">Tool di kategori ini belum dibangun. AM Finder sudah bisa dipakai di kategori Design.</p> : null}
       </section>
     </div>
   );
 }
 
-/* --------------------------------- Home ----------------------------------- */
+/* --------------------------------- tools --------------------------------- */
 
-function HomeScreen({ onOpen }) {
-  const [cat, setCat] = useState('populer');
-  const tpl = useFetch('template', { cat });
+function ToolsView() {
   const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
-  const [qErr, setQErr] = useState('');
-  const song = useFetch('song', { q: query }, !!query);
+  const visible = useMemo(() => filterCatalog(CATALOG, 'semua', q), [q]);
+  return (
+    <div className="view">
+      <section className="page-head">
+        <p className="kicker">SEMUA TOOL</p>
+        <h1 className="page-title">Daftar tool</h1>
+        <p className="lead">Satu tempat untuk tool harian. Yang sudah aktif bisa langsung dipakai, sisanya ditandai Segera.</p>
+      </section>
+      <ToolSearch q={q} setQ={setQ} />
+      <CatalogGrid items={visible} emptyText="Tidak ada tool yang cocok dengan pencarianmu." />
+    </div>
+  );
+}
 
-  const runSong = (value) => {
-    const v = String(value || '').trim();
-    if (v.length < 2) {
-      setQErr('Ketik minimal 2 huruf judul lagu.');
-      return;
+/* -------------------------------- panduan -------------------------------- */
+
+function PanduanView() {
+  return (
+    <div className="view">
+      <section className="page-head">
+        <p className="kicker">PANDUAN</p>
+        <h1 className="page-title">Cara pakai ALLTOOL</h1>
+        <p className="lead">AM Finder punya dua mode. Pilih salah satu dari halaman tool-nya.</p>
+      </section>
+
+      <section className="guide">
+        <h2 className="guide__h"><span className="guide__n">1</span> Mode Finder Link</h2>
+        <ol className="steps">
+          <li>Dari Home, pilih ubin <b>AM Finder</b>.</li>
+          <li>Pilih mode <b>Finder Link</b>.</li>
+          <li>Tempel tautan video TikTok: <code>vt.tiktok.com</code>, <code>vm.tiktok.com</code>, atau <code>www.tiktok.com/@user/video/…</code>.</li>
+          <li>Tekan <b>Cari preset</b>. Deskripsi, komentar, balasan, dan bio kreator dibaca untuk mencari tautan preset.</li>
+          <li>Salin tautan yang ditemukan atau buka langsung di tab baru.</li>
+        </ol>
+      </section>
+
+      <section className="guide">
+        <h2 className="guide__h"><span className="guide__n">2</span> Mode Template</h2>
+        <ol className="steps">
+          <li>Di halaman AM Finder, pilih mode <b>Template</b>.</li>
+          <li>Pilih kategori <b>Populer</b>, <b>XML</b>, <b>5 MB</b>, <b>Tutorial</b>, atau <b>Trend</b>.</li>
+          <li>Ketik judul lagu bila ingin mencari preset yang memakai lagu itu.</li>
+          <li>Ketuk kartu video untuk melihat preview dan memindai tautan preset di dalamnya.</li>
+        </ol>
+      </section>
+
+      <section className="guide">
+        <h2 className="guide__h">Pertanyaan umum</h2>
+        <details className="acc">
+          <summary>Kenapa hasil link kadang kosong?</summary>
+          <p>Tidak semua video membagikan preset di deskripsi atau komentar. Hasil hanya berisi tautan yang benar-benar tertulis di video, komentar, balasan, atau bio kreator.</p>
+        </details>
+        <details className="acc">
+          <summary>Dari mana datanya?</summary>
+          <p>Data publik TikTok lewat API pihak ketiga (TikWM), tanpa kunci API. Bila server sedang kena batas kuota, permintaan dikirim langsung dari perangkatmu lalu dihapus otomatis setelah beberapa jam.</p>
+        </details>
+        <details className="acc">
+          <summary>Kenapa video di preview tidak mau diputar?</summary>
+          <p>Tautan video berasal dari CDN TikTok dan bisa ditolak di sebagian perangkat atau jaringan. Tombol <b>Buka di TikTok</b> selalu tersedia.</p>
+        </details>
+        <details className="acc">
+          <summary>Apakah ini berafiliasi dengan TikTok atau Alight Motion?</summary>
+          <p>Tidak. ALLTOOL adalah alat bantu independen dan tidak terhubung dengan TikTok, Alight Motion, maupun CapCut.</p>
+        </details>
+      </section>
+
+      <p className="fineprint">Preset dan template adalah karya kreatornya. Pakai untuk belajar atau pemakaian pribadi, dan minta izin bila ingin memakai ulang untuk hal komersial. ALLTOOL hanya merangkum tautan yang sudah dibagikan publik.</p>
+    </div>
+  );
+}
+
+/* -------------------------------- profil --------------------------------- */
+
+function ProfilView({ notify }) {
+  const clear = () => {
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('alltool.')) keys.push(k);
+      }
+      keys.forEach((k) => localStorage.removeItem(k));
+      notify(keys.length ? 'Riwayat di perangkat sudah dibersihkan.' : 'Belum ada riwayat yang tersimpan.');
+    } catch {
+      notify('Penyimpanan perangkat tidak bisa diakses.');
     }
-    setQErr('');
-    setQ(v);
-    setQuery(v);
   };
-
-  const clearSong = () => {
-    setQuery('');
-    setQ('');
-    setQErr('');
-  };
-
-  const onSubmit = (e) => {
-    e.preventDefault();
-    runSong(q);
-  };
-
-  const songs = query ? (song.data && song.data.songs) || [] : (tpl.data && tpl.data.songs) || [];
-  const items = query ? (song.data && song.data.items) || [] : (tpl.data && tpl.data.items) || [];
-  const st = query ? song : tpl;
-
   return (
-    <div className="screen">
-      <header className="page-head">
-        <p className="eyebrow">Feed preset</p>
-        <h1 className="page-title">Preset Alight Motion</h1>
-        <p className="page-desc">Video preset dari TikTok, siap dilihat dan diambil linknya. Ketuk kartu buat lihat videonya.</p>
-      </header>
-
-      <form className="searchbar" role="search" onSubmit={onSubmit}>
-        <span className="searchbar__ic" aria-hidden="true">
-          <Icon name="music" size={18} />
-        </span>
-        <label className="sr-only" htmlFor="song-q">
-          Cari template berdasarkan judul lagu
-        </label>
-        <input
-          id="song-q"
-          name="song"
-          type="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          maxLength={60}
-          placeholder="Cari judul lagu, mis. rewind…"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            if (qErr) setQErr('');
-          }}
-          aria-describedby="song-help"
-          aria-invalid={qErr ? 'true' : undefined}
-        />
-        {q ? (
-          <button type="button" className="searchbar__btn" onClick={clearSong} aria-label="Hapus pencarian lagu">
-            <Icon name="x" size={17} />
-          </button>
-        ) : null}
-        <button type="submit" className="searchbar__btn searchbar__btn--go" aria-label="Cari lagu">
-          <Icon name="search" size={18} />
-        </button>
-      </form>
-      {qErr ? (
-        <p className="formerr" id="song-help" role="alert">
-          {qErr}
-        </p>
-      ) : (
-        <p className="help" id="song-help">
-          Ketik judul lagu buat cari preset yang memakainya. Hasil diambil dari indeks video Alight Motion.
-        </p>
-      )}
-
-      {query ? (
-        <section className="result" aria-labelledby="songres-title">
-          <div className="res-head">
-            <h2 id="songres-title">Lagu: {query}</h2>
-            {st.status === 'ok' ? <span className={'countpill' + (items.length ? ' countpill--ok' : '')}>{items.length} video</span> : null}
-          </div>
-
-          {st.status === 'loading' ? (
-            <div className="state-card state-card--load" role="status" aria-live="polite">
-              <Spinner size={22} />
-              <p className="state-title">Mencocokkan lagu dengan indeks template…</p>
-              <p className="state-body">Biasanya selesai dalam beberapa detik.</p>
-            </div>
-          ) : null}
-
-          {st.status === 'error' ? <ErrorState error={st.error} onRetry={st.retry} /> : null}
-
-          {st.status === 'ok' && items.length ? (
-            <>
-              <p className="resultmeta">
-                Dari indeks {st.data.indexCount} template Alight Motion · {items.length} cocok
-                {st.data.directOk ? ' · termasuk hasil pencarian TikTok' : ''}
-              </p>
-              <div className="tgrid">
-                {items.map((it) => (
-                  <VideoCard item={it} key={it.id} onOpen={onOpen} />
-                ))}
-              </div>
-            </>
-          ) : null}
-
-          {st.status === 'ok' && !items.length ? (
-            <EmptyState
-              icon="music"
-              title="Belum ada template di indeks yang cocok"
-              action={
-                <button type="button" className="btn btn-soft btn-sm" onClick={clearSong}>
-                  Kembali ke feed
-                </button>
-              }
-            >
-              Indeks saat ini berisi {st.data.indexCount} video dari hashtag template Alight Motion, jadi belum mencakup semua TikTok. Coba
-              kata kunci yang lebih pendek, misalnya satu kata saja.
-            </EmptyState>
-          ) : null}
-
-          {st.status === 'loading' ? <SkeletonGrid count={4} /> : null}
-
-          {st.status === 'ok' && songs.length ? (
-            <div className="songpick">
-              <p className="songpick__label">
-                <Icon name="music" size={13} /> Lagu yang muncul di indeks
-              </p>
-              <div className="chips chips--tight">
-                {songs.map((s) => (
-                  <Chip key={s.title} active={query.toLowerCase() === s.title.toLowerCase()} onClick={() => runSong(s.title)}>
-                    {s.title}
-                  </Chip>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="res-actions">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={clearSong}>
-              Tutup pencarian lagu
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section aria-labelledby="feed-title">
-          <div className="sec-head">
-            <h2 id="feed-title">Jelajahi preset</h2>
-            <span className="sec-note">dari hashtag TikTok</span>
-          </div>
-          <div className="chips" role="group" aria-label="Kategori preset">
-            {CATS.map((c) => (
-              <Chip key={c.k} active={cat === c.k} onClick={() => setCat(c.k)}>
-                {c.t}
-              </Chip>
-            ))}
-          </div>
-
-          {tpl.status === 'loading' ? (
-            <>
-              <p className="sr-only" role="status" aria-live="polite">
-                Memuat preset…
-              </p>
-              <SkeletonGrid count={6} />
-            </>
-          ) : null}
-
-          {tpl.status === 'error' ? <ErrorState error={tpl.error} onRetry={tpl.retry} /> : null}
-
-          {tpl.status === 'ok' && items.length ? (
-            <>
-              {songs.length ? (
-                <div className="songpick">
-                  <p className="songpick__label">
-                    <Icon name="music" size={13} /> Lagu di kategori ini
-                  </p>
-                  <div className="chips chips--tight">
-                    {songs.map((s) => (
-                      <Chip key={s.title} onClick={() => runSong(s.title)}>
-                        {s.title}
-                      </Chip>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              <div className="tgrid">
-                {items.map((it) => (
-                  <VideoCard item={it} key={it.id} onOpen={onOpen} />
-                ))}
-              </div>
-              <p className="fine">Diurutkan dari video yang paling banyak dipakai di tag ini. Data dari sumber publik TikTok.</p>
-            </>
-          ) : null}
-
-          {tpl.status === 'ok' && !items.length ? (
-            <EmptyState
-              icon="grid"
-              title="Belum ada video untuk kategori ini"
-              action={
-                <button type="button" className="btn btn-soft btn-sm" onClick={tpl.retry}>
-                  Muat ulang
-                </button>
-              }
-            >
-              Sumber data sedang tidak mengirim video untuk tag ini. Coba kategori lain.
-            </EmptyState>
-          ) : null}
-        </section>
-      )}
-    </div>
-  );
-}
-
-/* --------------------------------- Unduh ---------------------------------- */
-
-function UnduhScreen({ onOpen, notify }) {
-  const { status, data, error, retry } = useFetch('unduh', {});
-  const groups = (data && data.groups) || [];
-  const onCopy = async (link) => {
-    const ok = await copyText(link);
-    notify(ok ? 'Link disalin ke clipboard' : 'Gagal menyalin, salin manual dari alamat di atas');
-  };
-
-  return (
-    <div className="screen">
-      <header className="page-head">
-        <p className="eyebrow">Ambil preset</p>
-        <h1 className="page-title">Unduh preset</h1>
-        <p className="page-desc">Kumpulan preset yang linknya sudah ditemukan di video TikTok. Pilih paket, lalu unduh file XML atau buka link Alight Motion-nya.</p>
-      </header>
-
-      {status === 'loading' ? (
-        <div className="state-card state-card--load" role="status" aria-live="polite">
-          <Spinner size={22} />
-          <p className="state-title">Menyiapkan daftar preset…</p>
-          <p className="state-body">Membaca beberapa video TikTok sekaligus. Saat pertama dibuka bisa sampai sekitar 20 detik, setelah itu daftar tersimpan.</p>
-          <PresetSkeleton />
+    <div className="view">
+      <section className="pcard">
+        <span className="brand__logo brand__logo--lg"><Icon name="spark" size={28} filled /></span>
+        <div>
+          <p className="pcard__name">ALLTOOL <span className="badge badge--teal">BETA</span></p>
+          <p className="pcard__sub">All tool, satu tempat</p>
         </div>
-      ) : null}
+      </section>
 
-      {status === 'error' ? <ErrorState error={error} onRetry={retry} /> : null}
+      <dl className="kv">
+        <div><dt>Versi</dt><dd>1.0.0 · BETA</dd></div>
+        <div><dt>Sumber data</dt><dd>API publik TikWM, tanpa kunci</dd></div>
+        <div><dt>Penyimpanan</dt><dd>Riwayat pencarian hanya di perangkat ini</dd></div>
+        <div><dt>Kode sumber</dt><dd><a className="inline-link" href="https://github.com/sionlimitles-spec/all-tool" target="_blank" rel="noopener noreferrer">github.com/sionlimitles-spec/all-tool <Icon name="external" size={12} /></a></dd></div>
+      </dl>
 
-      {status === 'ok' && !groups.length ? (
-        <EmptyState icon="download" title="Belum ada preset yang siap diunduh" action={<button type="button" className="btn btn-soft btn-sm" onClick={retry}>Muat ulang</button>}>
-          Coba lagi sebentar lagi, atau tempel link video sendiri di tab Finder.
-        </EmptyState>
-      ) : null}
+      <button type="button" className="btn-ghost btn-wide" onClick={clear}>
+        <Icon name="refresh" size={16} /> Bersihkan riwayat di perangkat
+      </button>
 
-      {status === 'ok' && groups.length ? (
-        <>
-          <p className="resultmeta">
-            {groups.length} video · {data.links} link preset
-          </p>
-          <div className="packlist">
-            {groups.map((g) => (
-              <article className="pack" key={g.video.id} aria-labelledby={'pack-' + g.video.id}>
-                <div className="pack__head">
-                  <button
-                    type="button"
-                    className="pack__thumb"
-                    onClick={() => onOpen({ ...g.video, presets: g.presets, scan: g.scan })}
-                    aria-label={'Putar video ' + (g.video.title || '@' + g.video.author.unique_id)}
-                  >
-                    {g.video.cover ? <img src={g.video.cover} alt="" width="78" height="104" loading="lazy" decoding="async" referrerPolicy="no-referrer" /> : <Icon name="play" size={22} />}
-                    <span className="pack__play" aria-hidden="true">
-                      <Icon name="play" size={13} />
-                    </span>
-                  </button>
-                  <div className="pack__meta">
-                    <p className="pack__author">@{g.video.author.unique_id}</p>
-                    <h2 className="pack__title" id={'pack-' + g.video.id}>
-                      {g.video.title || 'Tanpa judul'}
-                    </h2>
-                    <p className="pack__sub">
-                      {g.presets.length} link preset · {fmtCount(g.video.stats.likes)} suka
-                    </p>
-                  </div>
-                </div>
-                <ul className="plist plist--tight">
-                  {g.presets.map((p) => (
-                    <PresetItem p={p} key={p.url} onCopy={onCopy} />
-                  ))}
-                </ul>
-              </article>
-            ))}
-          </div>
-          <p className="fine">Daftar ini dikurasi manual dari video yang link presetnya publik di deskripsi atau komentar. Link bisa kedaluwarsa kapan saja.</p>
-        </>
-      ) : null}
+      <p className="fineprint">ALLTOOL tidak berafiliasi dengan TikTok, Alight Motion, atau CapCut. Semua merek adalah milik pemiliknya masing-masing.</p>
     </div>
   );
 }
 
-/* --------------------------------- Finder --------------------------------- */
+/* ------------------------------- presets UI ------------------------------- */
 
-const LOAD_STEPS = ['Mengambil data video', 'Membaca deskripsi', 'Memindai komentar', 'Memeriksa balasan'];
+function shortUrl(u) {
+  return String(u || '').replace(/^https?:\/\/(www\.)?/, '');
+}
 
-function FindScreen({ onOpen, notify }) {
-  const [url, setUrl] = useState('');
-  const [formErr, setFormErr] = useState('');
-  const [result, setResult] = useState(null);
-  const [status, setStatus] = useState('idle'); // idle | loading | ok | error
+function PresetCard({ p, onCopy }) {
+  return (
+    <li className="preset">
+      <div className="preset__top">
+        <span className={'kchip kchip--' + p.kind}><Icon name={p.kind === 'drive' ? 'drive' : 'link'} size={13} /> {p.label}</span>
+        {p.tags.map((t) => <span className="tagchip" key={t}>{t}</span>)}
+        <span className="preset__src">{p.fromLabel}</span>
+      </div>
+      <p className="preset__url">{shortUrl(p.url)}</p>
+      {p.note ? <p className="preset__note">“{p.note}”</p> : null}
+      <div className="preset__foot">
+        <span className="preset__meta">
+          {p.author && p.author.unique_id ? '@' + p.author.unique_id : ''}
+          {p.author && p.author.unique_id && p.likes ? ' · ' : ''}
+          {p.likes ? fmtCount(p.likes) + ' suka' : ''}
+        </span>
+        <div className="preset__acts">
+          <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => onCopy(p.url)}>
+            <Icon name="copy" size={15} /> Salin
+          </button>
+          <a className="btn-ghost btn-ghost--sm" href={p.url} target="_blank" rel="noopener noreferrer">
+            <Icon name="external" size={15} /> Buka
+          </a>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function scanText(s) {
+  const bits = [];
+  if (s.commentsOk) bits.push(s.commentsRead + ' dari ' + fmtCount(s.commentsTotal) + ' komentar');
+  if (s.replyThreads > 0) bits.push(s.repliesRead + ' balasan (' + s.replyThreadsOk + '/' + s.replyThreads + ' thread)');
+  else if (s.commentsOk) bits.push('tanpa balasan');
+  bits.push(s.bioOk ? 'bio diperiksa' : 'bio kosong');
+  return bits.join(' · ');
+}
+
+function viaText(via) {
+  if (via === 'cache') return 'dari riwayat tersimpan';
+  if (via === 'client') return 'langsung dari perangkat';
+  return 'dari server';
+}
+
+/* ------------------------------- finder link ------------------------------ */
+
+const FIND_STEPS = [
+  { id: 'video', label: 'Mengambil data video' },
+  { id: 'comments', label: 'Membaca komentar' },
+  { id: 'replies', label: 'Memeriksa balasan komentar' },
+  { id: 'bio', label: 'Mengecek bio kreator' },
+];
+
+function FinderLink({ notify, onCopy }) {
+  const [input, setInput] = useState('');
+  const [st, setSt] = useState('idle');
+  const [step, setStep] = useState('video');
+  const [res, setRes] = useState(null);
   const [err, setErr] = useState(null);
-  const [step, setStep] = useState(0);
-  const [hist, setHist] = useState(() => loadHistory());
   const ctlRef = useRef(null);
-
-  useEffect(() => {
-    if (status !== 'loading') return undefined;
-    setStep(0);
-    const t = setInterval(() => setStep((s) => (s + 1) % LOAD_STEPS.length), 1600);
-    return () => clearInterval(t);
-  }, [status]);
+  const inputRef = useRef(null);
 
   useEffect(() => () => { if (ctlRef.current) ctlRef.current.abort(); }, []);
 
-  const run = async (raw) => {
-    const value = String(raw ?? url).trim();
-    if (!value) {
-      setFormErr('Tempel dulu link video TikTok-nya.');
-      return;
-    }
+  const run = useCallback(async (raw) => {
+    const value = String(raw == null ? '' : raw).trim();
     if (!isValidTiktokLink(value)) {
-      setFormErr('Itu bukan link TikTok. Contoh yang benar: https://vt.tiktok.com/… atau https://www.tiktok.com/@user/video/…');
+      setErr(appError('INVALID_URL', 'Tautan tidak dikenali. Tempel tautan video TikTok, misalnya https://vt.tiktok.com/...'));
+      setSt('error');
+      if (inputRef.current) inputRef.current.focus();
       return;
     }
-    setFormErr('');
     if (ctlRef.current) ctlRef.current.abort();
     const ctl = new AbortController();
     ctlRef.current = ctl;
-    setStatus('loading');
+    setSt('loading');
+    setStep('video');
     setErr(null);
-    setResult(null);
+    setRes(null);
     try {
-      const d = await api('find', { url: value }, { signal: ctl.signal });
-      setResult(d);
-      setStatus('ok');
-      pushHistory({
-        url: d.video.url,
-        title: d.video.title || 'Video TikTok',
-        creator: d.video.author.unique_id,
-        presetCount: d.presets.length,
-        cover: d.video.cover,
-        t: Date.now(),
+      const d = await findPresets(value, {
+        signal: ctl.signal,
+        onStep: (s) => { if (!ctl.signal.aborted) setStep(s); },
       });
-      setHist(loadHistory());
+      if (ctl.signal.aborted) return;
+      setRes(d);
+      setSt('done');
     } catch (e) {
-      if (e && e.code === 'ABORTED') return;
+      if (e.code === 'ABORTED' || ctl.signal.aborted) return;
       setErr(e);
-      setStatus('error');
+      setSt('error');
     }
+  }, []);
+
+  const onSubmit = (e) => {
+    e.preventDefault();
+    run(input);
   };
 
-  const paste = async () => {
+  const onPaste = async () => {
     try {
-      const t = await navigator.clipboard.readText();
-      if (t) {
-        setUrl(t.trim());
-        setFormErr('');
-      } else {
-        notify('Clipboard kosong');
+      if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('no clipboard');
+      const text = await navigator.clipboard.readText();
+      if (!text || !text.trim()) {
+        notify('Papan klip kosong. Salin tautan TikTok dulu.');
+        if (inputRef.current) inputRef.current.focus();
+        return;
       }
+      setInput(text.trim());
+      if (inputRef.current) inputRef.current.focus();
     } catch {
-      notify('Clipboard tidak bisa dibaca. Tempel manual dengan menekan lama kolom.');
+      notify('Papan klip tidak bisa dibaca. Tempel manual di kolom ya.');
+      if (inputRef.current) inputRef.current.focus();
     }
   };
 
-  const onCopy = async (link) => {
-    const ok = await copyText(link);
-    notify(ok ? 'Link disalin ke clipboard' : 'Gagal menyalin, salin manual dari alamat di atas');
-  };
+  const loading = st === 'loading';
+  const idx = FIND_STEPS.findIndex((s) => s.id === step);
 
   return (
-    <div className="screen">
-      <header className="page-head">
-        <p className="eyebrow">Tempel link TikTok</p>
-        <h1 className="page-title">Finder link</h1>
-        <p className="page-desc">Tempel link video TikTok. Link preset Alight Motion dicari di deskripsi, komentar, dan balasan komentarnya.</p>
-      </header>
-
-      <form
-        className="findbox"
-        onSubmit={(e) => {
-          e.preventDefault();
-          run();
-        }}
-      >
-        <label className="sr-only" htmlFor="am-url">
-          Link video TikTok
-        </label>
-        <div className={'findbox__field' + (formErr ? ' has-err' : '')}>
-          <span className="findbox__ic" aria-hidden="true">
-            <Icon name="link" size={18} />
-          </span>
+    <div className="mode-panel">
+      <form className="findform" onSubmit={onSubmit} noValidate>
+        <label className="kicker" htmlFor="am-link">TEMPEL LINK TIKTOK</label>
+        <div className="inputrow">
+          <Icon name="link" size={18} />
           <input
-            id="am-url"
-            name="tiktok-url"
+            id="am-link"
+            ref={inputRef}
+            name="tiktok-link"
             type="url"
             inputMode="url"
+            enterKeyHint="search"
+            placeholder="Tempel link TikTok di sini…"
             autoComplete="off"
             autoCapitalize="off"
-            spellCheck="false"
-            placeholder="Tempel link TikTok di sini…"
-            value={url}
-            onChange={(e) => {
-              setUrl(e.target.value);
-              if (formErr) setFormErr('');
-            }}
-            aria-describedby={formErr ? 'am-err' : 'am-help'}
-            aria-invalid={formErr ? 'true' : undefined}
+            autoCorrect="off"
+            spellCheck={false}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={loading}
           />
-          <button type="button" className="findbox__paste" onClick={paste}>
-            <Icon name="clipboard" size={16} />
-            Tempel
+          <button type="button" className="btn-paste" onClick={onPaste} disabled={loading}>
+            <Icon name="clipboard" size={16} /> Tempel
           </button>
         </div>
-        <button type="submit" className="btn btn-primary btn-block" disabled={status === 'loading'}>
-          {status === 'loading' ? <Spinner size={18} /> : <Icon name="search" size={18} />}
-          {status === 'loading' ? 'Mencari preset…' : 'Cari preset'}
+        <button type="submit" className="btn-primary" disabled={loading}>
+          {loading ? <Spinner size={18} /> : <Icon name="search" size={19} />}
+          {loading ? 'Mencari preset…' : 'Cari preset'}
         </button>
-        {formErr ? (
-          <p className="formerr" id="am-err" role="alert">
-            {formErr}
-          </p>
-        ) : (
-          <p className="help" id="am-help">
-            Mendukung link vt.tiktok.com, vm.tiktok.com, dan tautan video biasa.
-          </p>
-        )}
+        <p className="hint">Mendukung link vt.tiktok.com, vm.tiktok.com, dan tautan video biasa.</p>
       </form>
 
-      {status === 'loading' ? (
-        <div className="state-card state-card--load" role="status" aria-live="polite">
-          <Spinner size={22} />
-          <p className="state-title">{LOAD_STEPS[step]}…</p>
-          <ol className="loadsteps" aria-hidden="true">
-            {LOAD_STEPS.map((s, i) => (
-              <li key={s} className={i === step ? 'is-now' : i < step ? 'is-done' : ''}>
-                {s}
-              </li>
-            ))}
-          </ol>
-          <div className="loadsk">
-            <PresetSkeleton />
+      <div className="result" aria-live="polite">
+        {st === 'idle' ? (
+          <div className="guide-card">
+            <p className="guide-card__title">Cara pakai</p>
+            <ol className="steps steps--tight">
+              <li>Tempel tautan video TikTok yang membagikan preset.</li>
+              <li>Tekan <b>Cari preset</b>, lalu tunggu beberapa detik.</li>
+              <li>Salin tautan preset yang muncul atau buka langsung.</li>
+            </ol>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {status === 'error' ? <ErrorState error={err} onRetry={() => run()} /> : null}
-
-      {status === 'ok' && result ? (
-        <section className="result" aria-labelledby="res-title">
-          <h2 className="sr-only" id="res-title">
-            Hasil pencarian preset
-          </h2>
-
-          <div className="vcard">
-            <button type="button" className="vcard__thumb" onClick={() => onOpen({ ...result.video, presets: result.presets, scan: result.scan })} aria-label="Lihat pratinjau video">
-              {result.video.cover ? <img src={result.video.cover} alt="" width="92" height="116" referrerPolicy="no-referrer" /> : <Icon name="play" size={24} />}
-              <span className="vcard__play" aria-hidden="true">
-                <Icon name="play" size={14} />
-              </span>
-            </button>
-            <div className="vcard__body">
-              <p className="vcard__author">
-                <Avatar src={result.video.author.avatar} name={result.video.author.nickname} size={24} />
-                <span>@{result.video.author.unique_id}</span>
-              </p>
-              <p className="vcard__title">{result.video.title || 'Tanpa judul'}</p>
-              <p className="vcard__stats">
-                <span>
-                  <Icon name="play" size={13} /> {fmtCount(result.video.stats.plays)}
-                </span>
-                <span>
-                  <Icon name="heart" size={13} /> {fmtCount(result.video.stats.likes)}
-                </span>
-                <span>
-                  <Icon name="chat" size={13} /> {fmtCount(result.video.stats.comments)}
-                </span>
-                {result.video.music && result.video.music.title ? (
-                  <span className="vcard__music">
-                    <Icon name="music" size={13} /> {result.video.music.title}
-                  </span>
-                ) : null}
-              </p>
-            </div>
-          </div>
-
-          <div className="res-head">
-            <h3>Link preset</h3>
-            <span className={'countpill' + (result.presets.length ? ' countpill--ok' : '')}>{result.presets.length} link</span>
-          </div>
-
-          <PresetResults data={result} onCopy={onCopy} />
-
-          <div className="res-actions">
-            <button
-              type="button"
-              className="btn btn-soft btn-sm"
-              onClick={() => onOpen({ ...result.video, presets: result.presets, scan: result.scan })}
-            >
-              <Icon name="external" size={16} />
-              Lihat pratinjau video
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                setResult(null);
-                setStatus('idle');
-                setUrl('');
-              }}
-            >
-              Cari video lain
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      {status === 'idle' && hist.length > 0 ? (
-        <section className="sec" aria-labelledby="hist-title">
-          <div className="sec-head">
-            <h2 id="hist-title">Pencarian terakhir</h2>
-            <button
-              type="button"
-              className="linkbtn"
-              onClick={() => {
-                try {
-                  localStorage.removeItem(HIST_KEY);
-                } catch {
-                  /* noop */
-                }
-                setHist([]);
-              }}
-            >
-              Bersihkan
-            </button>
-          </div>
-          <ul className="histlist">
-            {hist.map((h) => (
-              <li key={h.url}>
-                <button
-                  type="button"
-                  className="histrow"
-                  onClick={() => {
-                    setUrl(h.url);
-                    run(h.url);
-                  }}
-                >
-                  <span className="histrow__cover">
-                    {h.cover ? <img src={h.cover} alt="" width="44" height="54" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="play" size={16} />}
-                  </span>
-                  <span className="histrow__txt">
-                    <span className="histrow__t">{h.title}</span>
-                    <span className="histrow__d">
-                      @{h.creator} · {h.presetCount} link preset
+        {st === 'loading' ? (
+          <div className="state-card state-card--load">
+            <p className="state-title"><Spinner size={17} /> Mencari preset…</p>
+            <ul className="prog">
+              {FIND_STEPS.map((s, i) => {
+                const state = idx > i || step === 'done' ? 'done' : idx === i ? 'now' : 'wait';
+                return (
+                  <li key={s.id} className={'prog__row prog__row--' + state}>
+                    <span className="prog__mark" aria-hidden="true">
+                      {state === 'done' ? <Icon name="check" size={13} /> : state === 'now' ? <Spinner size={13} /> : null}
                     </span>
-                  </span>
-                  <Icon name="chevron" size={17} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {status === 'idle' ? (
-        <section className="sec" aria-labelledby="tip-title">
-          <div className="sec-head">
-            <h2 id="tip-title">Biar hasilnya maksimal</h2>
+                    {s.label}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="state-body">Biasanya 3 sampai 8 detik, tergantung jumlah komentar.</p>
           </div>
-          <ul className="tips">
-            <li>
-              <Icon name="check" size={16} />
-              Pakai link video yang komentarnya banyak. Link preset biasanya ditaruh kreator di komentar atau balasan.
-            </li>
-            <li>
-              <Icon name="check" size={16} />
-              Kalau video menyebut &ldquo;preset di bio&rdquo;, buka profil kreatornya karena bio belum selalu bisa dibaca dari sini.
-            </li>
-            <li>
-              <Icon name="check" size={16} />
-              Link Google Drive biasanya file XML. Link alight.link tinggal dibuka lalu di-import ke Alight Motion.
-            </li>
-          </ul>
-        </section>
-      ) : null}
+        ) : null}
+
+        {st === 'error' && err ? (
+          <StateCard
+            icon="info"
+            tone="bad"
+            title="Belum berhasil"
+            action={
+              <button type="button" className="btn-ghost" onClick={() => run(input)}>
+                <Icon name="refresh" size={15} /> Coba lagi
+              </button>
+            }
+          >
+            {err.message}
+          </StateCard>
+        ) : null}
+
+        {st === 'done' && res ? <FindResult res={res} onCopy={onCopy} onAgain={() => { if (inputRef.current) { inputRef.current.focus(); inputRef.current.select(); } window.scrollTo({ top: 0, behavior: 'smooth' }); }} /> : null}
+      </div>
     </div>
   );
 }
 
-/* ---------------------------------- shell --------------------------------- */
+function FindResult({ res, onCopy, onAgain }) {
+  const v = res.video;
+  const s = res.scan;
+  const n = res.presets.length;
+  const secs = (Math.max(0, s.ms) / 1000).toFixed(1).replace('.', ',');
+  return (
+    <div className="findres">
+      <div className="vcard">
+        <div className="vcard__cover">
+          {v.cover ? <img src={v.cover} alt="" width="64" height="84" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : null}
+          <Icon name="film" size={22} />
+        </div>
+        <div className="vcard__body">
+          <p className="vcard__title">{v.title || 'Tanpa judul'}</p>
+          <p className="vcard__by">@{v.author.unique_id} · {fmtCount(v.stats.likes)} suka · {fmtCount(v.stats.comments)} komentar</p>
+          <a className="vcard__link" href={v.url} target="_blank" rel="noopener noreferrer">Buka di TikTok <Icon name="external" size={13} /></a>
+        </div>
+      </div>
 
-export default function App() {
-  const [tab, setTab] = useState(() => {
-    const h = (typeof location !== 'undefined' && location.hash || '').replace('#', '');
-    return TABS.some((t) => t.id === h) ? h : 'home';
-  });
-  const [preview, setPreview] = useState(null);
-  const [toast, setToast] = useState(null);
-  const toastTimer = useRef(null);
+      <div className="resbar">
+        <h2 className="resbar__h">{n > 0 ? n + ' link preset ditemukan' : 'Link preset'}</h2>
+        <span className="resbar__meta">{secs} dtk · {viaText(res.via)}</span>
+      </div>
+      <p className="scanline">{scanText(s)}</p>
+
+      {n > 0 ? (
+        <ul className="plist">
+          {res.presets.map((p) => <PresetCard key={p.url} p={p} onCopy={onCopy} />)}
+        </ul>
+      ) : (
+        <StateCard
+          icon="link"
+          title="Belum ada link preset di video ini"
+          action={
+            <button type="button" className="btn-ghost" onClick={onAgain}>
+              <Icon name="search" size={15} /> Coba video lain
+            </button>
+          }
+        >
+          {s.commentsOk
+            ? 'Deskripsi, komentar, balasan, dan bio sudah diperiksa, tetapi tidak ada tautan preset yang cocok.'
+            : 'Deskripsi dan bio sudah diperiksa. Komentar tidak bisa dibaca saat ini, jadi tautan di komentar mungkin terlewat.'}
+        </StateCard>
+      )}
+    </div>
+  );
+}
+
+/* --------------------------------- sheet --------------------------------- */
+
+function PreviewSheet({ item, onClose, onCopy }) {
+  const ref = useRef(null);
+  useModalA11y(ref, onClose, true);
+  const [media, setMedia] = useState('poster');
+  const [pl, setPl] = useState({ status: 'loading', data: null, error: null });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    try {
-      const onHash = () => {
-        const h = (location.hash || '').replace('#', '');
-        if (TABS.some((t) => t.id === h)) setTab(h);
-      };
-      window.addEventListener('hashchange', onHash);
-      return () => window.removeEventListener('hashchange', onHash);
-    } catch {
-      return undefined;
+    const ctl = new AbortController();
+    setPl({ status: 'loading', data: null, error: null });
+    findPresets(item.url, { signal: ctl.signal })
+      .then((d) => { if (!ctl.signal.aborted) setPl({ status: 'done', data: d, error: null }); })
+      .catch((e) => { if (e.code !== 'ABORTED' && !ctl.signal.aborted) setPl({ status: 'error', data: null, error: e }); });
+    return () => ctl.abort();
+  }, [item.url, attempt]);
+
+  const play = () => setMedia(item.play ? 'playing' : 'failed');
+
+  return (
+    <div className="sheet-wrap" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" ref={ref} tabIndex={-1}>
+        <div className="sheet__grab" aria-hidden="true" />
+        <div className="sheet__top">
+          <p className="kicker">PREVIEW TEMPLATE</p>
+          <button type="button" className="icon-btn icon-btn--line" onClick={onClose} aria-label="Tutup preview" data-autofocus>
+            <Icon name="x" size={19} />
+          </button>
+        </div>
+
+        <div className="pmedia">
+          {media === 'playing' ? (
+            <video
+              className="pmedia__vid"
+              src={item.play}
+              poster={item.cover || undefined}
+              controls
+              autoPlay
+              playsInline
+              onError={() => setMedia('failed')}
+            />
+          ) : (
+            <>
+              {item.cover ? <img src={item.cover} alt="" width="360" height="480" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <Icon name="film" size={40} />}
+              <button type="button" className="pmedia__play" onClick={play} aria-label="Putar video di sini">
+                <Icon name="play" size={26} filled />
+              </button>
+              <span className="pmedia__dur">{fmtDuration(item.duration)}</span>
+              {media === 'failed' ? <p className="pmedia__msg">Video tidak bisa diputar di sini. Pakai tombol di bawah untuk membukanya di TikTok.</p> : null}
+            </>
+          )}
+        </div>
+
+        <h2 className="sheet__title" id="sheet-title">{item.title || 'Tanpa judul'}</h2>
+        <p className="sheet__by">@{item.author.unique_id} · {fmtCount(item.stats.likes)} suka · {fmtCount(item.stats.comments)} komentar · {fmtCount(item.stats.plays)} putar</p>
+        {item.music && item.music.title ? (
+          <p className="sheet__music"><Icon name="music" size={13} /> {item.music.title}{item.music.author ? ' · ' + item.music.author : ''}</p>
+        ) : null}
+
+        <div className="sheet__sec">
+          <p className="kicker">LINK PRESET DI VIDEO INI</p>
+          {pl.status === 'loading' ? (
+            <>
+              <p className="hint" role="status">Memindai deskripsi dan komentar video…</p>
+              <PresetSkeleton />
+            </>
+          ) : null}
+          {pl.status === 'error' ? (
+            <StateCard
+              icon="info"
+              tone="bad"
+              title="Pemindaian gagal"
+              action={<button type="button" className="btn-ghost" onClick={() => setAttempt((a) => a + 1)}><Icon name="refresh" size={15} /> Coba lagi</button>}
+            >
+              {pl.error.message}
+            </StateCard>
+          ) : null}
+          {pl.status === 'done' && pl.data.presets.length === 0 ? (
+            <p className="hint">{pl.data.scan.commentsOk ? 'Tidak ada link preset di video ini. Deskripsi, komentar, dan balasan sudah diperiksa.' : 'Tidak ada link preset di deskripsi atau bio. Komentar tidak bisa dibaca saat ini.'}</p>
+          ) : null}
+          {pl.status === 'done' && pl.data.presets.length > 0 ? (
+            <>
+              <p className="hint">{pl.data.presets.length} link preset · {scanText(pl.data.scan)}</p>
+              <ul className="plist">
+                {pl.data.presets.map((p) => <PresetCard key={p.url} p={p} onCopy={onCopy} />)}
+              </ul>
+            </>
+          ) : null}
+        </div>
+
+        <a className="btn-ghost btn-wide" href={item.url} target="_blank" rel="noopener noreferrer">
+          <Icon name="external" size={16} /> Buka video di TikTok
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------- template -------------------------------- */
+
+function VideoCard({ it, onOpen }) {
+  return (
+    <button type="button" className="tcard" onClick={() => onOpen(it)} aria-label={'Lihat template: ' + (it.title || 'video TikTok')}>
+      <span className="tcard__cover">
+        <span className="tcard__ph" aria-hidden="true"><Icon name="film" size={26} /></span>
+        {it.cover ? <img src={it.cover} alt="" width="300" height="400" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : null}
+        <span className="tcard__play" aria-hidden="true"><Icon name="play" size={14} filled /></span>
+        <span className="tcard__likes"><Icon name="heart" size={11} filled /> {fmtCount(it.stats.likes)}</span>
+      </span>
+      <span className="tcard__meta">
+        <span className="tcard__title">{it.title || 'Tanpa judul'}</span>
+        <span className="tcard__by">@{it.author.unique_id || 'tiktok'} · {fmtCount(it.stats.plays)} putar</span>
+      </span>
+    </button>
+  );
+}
+
+function VideoGrid({ items, onOpen }) {
+  return (
+    <div className="tgrid">
+      {items.map((it) => <VideoCard key={it.id} it={it} onOpen={onOpen} />)}
+    </div>
+  );
+}
+
+function TemplateFeed({ cat, go, remember, poolRef, onOpen }) {
+  const [tpl, setTpl] = useState({ status: 'loading', data: null, error: null });
+  const [attempt, setAttempt] = useState(0);
+  const [songQ, setSongQ] = useState('');
+  const [songErr, setSongErr] = useState('');
+  const [song, setSong] = useState({ status: 'idle', q: '', data: null, error: null });
+  const songCtl = useRef(null);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    setTpl({ status: 'loading', data: null, error: null });
+    loadTemplate(cat, { signal: ctl.signal })
+      .then((d) => {
+        if (ctl.signal.aborted) return;
+        remember(d.items);
+        setTpl({ status: 'done', data: d, error: null });
+      })
+      .catch((e) => {
+        if (e.code === 'ABORTED' || ctl.signal.aborted) return;
+        setTpl({ status: 'error', data: null, error: e });
+      });
+    return () => ctl.abort();
+  }, [cat, attempt, remember]);
+
+  useEffect(() => () => { if (songCtl.current) songCtl.current.abort(); }, []);
+
+  const seedItems = (seedData.cats && seedData.cats[cat]) || [];
+  const usingSeed = tpl.status === 'error' && seedItems.length > 0;
+  const items = tpl.status === 'done' ? tpl.data.items : usingSeed ? seedItems : [];
+  const activeCat = TEMPLATE_CATS.find((c) => c.id === cat);
+
+  const submitSong = (e) => {
+    if (e) e.preventDefault();
+    const q = songQ.trim();
+    if (q.length < 2) {
+      setSongErr('Ketik minimal 2 huruf judul lagu.');
+      return;
     }
+    setSongErr('');
+    if (songCtl.current) songCtl.current.abort();
+    const ctl = new AbortController();
+    songCtl.current = ctl;
+    setSong({ status: 'loading', q, data: null, error: null });
+    searchSongs(q, poolRef.current, { signal: ctl.signal })
+      .then((d) => { if (!ctl.signal.aborted) setSong({ status: 'done', q, data: d, error: null }); })
+      .catch((er) => { if (er.code !== 'ABORTED' && !ctl.signal.aborted) setSong({ status: 'error', q, data: null, error: er }); });
+  };
+
+  const clearSong = () => {
+    if (songCtl.current) songCtl.current.abort();
+    setSong({ status: 'idle', q: '', data: null, error: null });
+    setSongQ('');
+    setSongErr('');
+  };
+
+  return (
+    <div className="mode-panel">
+      <form className="songform" role="search" onSubmit={submitSong} noValidate>
+        <label className="sr-only" htmlFor="am-song">Cari judul lagu</label>
+        <div className="songbar">
+          <Icon name="music" size={18} />
+          <input
+            id="am-song"
+            name="song"
+            type="search"
+            enterKeyHint="search"
+            placeholder="Cari judul lagu, mis. swag…"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            value={songQ}
+            onChange={(e) => { setSongQ(e.target.value); if (songErr) setSongErr(''); }}
+          />
+          <button type="submit" className="songbar__go" aria-label="Cari lagu">
+            <Icon name="search" size={20} />
+          </button>
+        </div>
+        <p className="hint" aria-live="polite">{songErr || 'Ketik judul lagu buat cari preset yang memakainya.'}</p>
+      </form>
+
+      {song.status !== 'idle' ? (
+        <section className="sec songres" aria-labelledby="songres-h">
+          <div className="sec__hd sec__hd--split">
+            <h2 className="sec__title sec__title--sm" id="songres-h">Hasil lagu “{song.q}”</h2>
+            <button type="button" className="linkbtn" onClick={clearSong}>Tutup</button>
+          </div>
+
+          {song.status === 'loading' ? (
+            <>
+              <p className="hint" role="status">Mencari video dengan lagu itu…</p>
+              <SkeletonGrid count={2} />
+            </>
+          ) : null}
+
+          {song.status === 'error' ? (
+            <StateCard
+              icon="info"
+              tone="bad"
+              title="Belum berhasil"
+              action={<button type="button" className="btn-ghost" onClick={() => submitSong()}><Icon name="refresh" size={15} /> Coba lagi</button>}
+            >
+              {song.error.message}
+            </StateCard>
+          ) : null}
+
+          {song.status === 'done' ? (
+            song.data.items.length ? (
+              <>
+                <p className="hint">{song.data.items.length} video · {song.data.directOk ? 'pencarian TikTok + indeks preset' : 'dari indeks preset yang sudah dimuat'}</p>
+                <VideoGrid items={song.data.items} onOpen={onOpen} />
+              </>
+            ) : (
+              <StateCard icon="music" title="Belum ada yang cocok">
+                Tidak ada video di indeks preset yang memakai judul lagu itu. Coba kata yang lebih pendek, atau telusuri kategori di bawah.
+              </StateCard>
+            )
+          ) : null}
+        </section>
+      ) : null}
+
+      <section className="sec" aria-labelledby="tpl-explore">
+        <div className="sec__hd sec__hd--split">
+          <h2 className="sec__title sec__title--sm" id="tpl-explore">Jelajahi template</h2>
+          <span className="sec__note">dari hashtag TikTok</span>
+        </div>
+
+        <div className="chips" role="group" aria-label="Kategori template">
+          {TEMPLATE_CATS.map((c) => (
+            <button key={c.id} type="button" className={'chip' + (cat === c.id ? ' is-on' : '')} aria-pressed={cat === c.id} onClick={() => go('#/am-finder/template/' + c.id)}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+
+        {usingSeed ? (
+          <div className="notice" role="status">
+            <Icon name="info" size={16} />
+            <p>Sumber langsung belum menjawab. Ini data tersimpan {SEED_DATE}.{' '}
+              <button type="button" className="linkbtn" onClick={() => setAttempt((a) => a + 1)}>Coba lagi</button>
+            </p>
+          </div>
+        ) : null}
+
+        {tpl.status === 'loading' ? (
+          <>
+            <p className="hint" role="status">Memuat template {activeCat ? activeCat.label : ''}…</p>
+            <SkeletonGrid count={4} />
+          </>
+        ) : null}
+
+        {tpl.status === 'error' && !usingSeed ? (
+          <StateCard
+            icon="info"
+            tone="bad"
+            title="Belum berhasil"
+            action={<button type="button" className="btn-ghost" onClick={() => setAttempt((a) => a + 1)}><Icon name="refresh" size={15} /> Coba lagi</button>}
+          >
+            {tpl.error.message}
+          </StateCard>
+        ) : null}
+
+        {items.length && tpl.status !== 'loading' ? <VideoGrid items={items} onOpen={onOpen} /> : null}
+
+        {tpl.status === 'done' ? (
+          <p className="hint hint--foot">{items.length} video · {tpl.data.via === 'server' ? 'dari server' : 'langsung dari perangkat'}</p>
+        ) : null}
+        {usingSeed ? <p className="hint hint--foot">{items.length} video · data tersimpan</p> : null}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------ AM Finder view ----------------------------- */
+
+function AMFinderView({ mode, cat, go, notify, onCopy, remember, poolRef }) {
+  const [sheet, setSheet] = useState(null);
+
+  const setMode = (m) => {
+    if (m === mode) return;
+    if (m === 'template') go('#/am-finder/template/' + (cat || 'populer'));
+    else go('#/am-finder/link');
+  };
+
+  return (
+    <div className="view">
+      <section className="tool-intro">
+        <h1 className="tool-title">AM Finder</h1>
+        <p className="lead">Cari link preset Alight Motion dari video TikTok, atau jelajahi template preset yang sedang dipakai kreator.</p>
+      </section>
+
+      <div className="modes" role="group" aria-label="Pilih mode AM Finder">
+        <button type="button" className={'mode' + (mode === 'link' ? ' is-on' : '')} aria-pressed={mode === 'link'} onClick={() => setMode('link')}>
+          <Icon name="link" size={19} />
+          <span className="mode__txt"><b>Finder Link</b><small>Tempel link TikTok</small></span>
+        </button>
+        <button type="button" className={'mode' + (mode === 'template' ? ' is-on' : '')} aria-pressed={mode === 'template'} onClick={() => setMode('template')}>
+          <Icon name="layers" size={19} />
+          <span className="mode__txt"><b>Template</b><small>Jelajahi preset</small></span>
+        </button>
+      </div>
+
+      {mode === 'link' ? (
+        <FinderLink notify={notify} onCopy={onCopy} />
+      ) : (
+        <TemplateFeed cat={cat || 'populer'} go={go} remember={remember} poolRef={poolRef} onOpen={setSheet} />
+      )}
+
+      {sheet ? <PreviewSheet item={sheet} onClose={() => setSheet(null)} onCopy={onCopy} /> : null}
+    </div>
+  );
+}
+
+/* ---------------------------------- App ---------------------------------- */
+
+export default function App() {
+  const [route, setRoute] = useState(parseHash);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef(0);
+  const poolRef = useRef([]);
+
+  useEffect(() => {
+    const seen = new Set(poolRef.current.map((x) => x.id));
+    Object.values(seedData.cats || {}).forEach((arr) => {
+      (arr || []).forEach((it) => {
+        if (it && it.id && !seen.has(it.id)) {
+          seen.add(it.id);
+          poolRef.current.push(it);
+        }
+      });
+    });
+    const onHash = () => setRoute(parseHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const go = useCallback((id) => {
-    setTab(id);
-    try {
-      history.replaceState(null, '', '#' + id);
-    } catch {
-      /* noop */
-    }
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [route.view, route.mode]);
 
   const notify = useCallback((msg) => {
-    setToast({ msg, id: Date.now() });
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2400);
   }, []);
 
-  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+  const go = useCallback((hash) => {
+    if (location.hash === hash) setRoute(parseHash());
+    else location.hash = hash;
+  }, []);
+
+  const back = useCallback(() => {
+    if (location.hash === '#/' || location.hash === '') setRoute(parseHash());
+    else location.hash = '#/';
+  }, []);
+
+  const remember = useCallback((items) => {
+    const have = new Set(poolRef.current.map((x) => x.id));
+    for (const it of items || []) {
+      if (it && it.id && !have.has(it.id)) {
+        have.add(it.id);
+        poolRef.current.push(it);
+      }
+    }
+  }, []);
+
+  const copy = useCallback(async (text) => {
+    const manual = 'Tidak bisa menyalin otomatis. Tekan lama tautan untuk menyalin manual.';
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        notify('Link disalin.');
+        return;
+      }
+      throw new Error('no clipboard');
+    } catch {
+      let ok = false;
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-1000px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+      notify(ok ? 'Link disalin.' : manual);
+    }
+  }, [notify]);
+
+  const view = route.view;
 
   return (
     <div className="app">
-      <a className="skip" href="#main">
-        Lewati ke konten
-      </a>
-      <header className="top">
-        <button type="button" className="brand" onClick={() => go('home')} aria-label="ALLTOOL, ke beranda">
-          <span className="brand__mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M12 3.2 14 9l5.8 2-5.8 2-2 5.8L10 13l-5.8-2L10 9z" fill="currentColor" />
-            </svg>
-          </span>
-          <span className="brand__name">ALLTOOL</span>
-          <span className="brand__badge">BETA</span>
-        </button>
-        <span className="top__note">Semua alat, satu tempat</span>
-      </header>
-
-      <main className="main" id="main" tabIndex={-1}>
-        {tab === 'home' ? <HomeScreen onOpen={setPreview} /> : null}
-        {tab === 'find' ? <FindScreen onOpen={setPreview} notify={notify} /> : null}
-        {tab === 'unduh' ? <UnduhScreen onOpen={setPreview} notify={notify} /> : null}
+      <a className="skip" href="#main">Lewati ke konten</a>
+      <Header view={view} onBack={back} />
+      <main id="main" className="main" tabIndex={-1}>
+        {view === 'home' ? <HomeView go={go} /> : null}
+        {view === 'tools' ? <ToolsView /> : null}
+        {view === 'panduan' ? <PanduanView /> : null}
+        {view === 'profil' ? <ProfilView notify={notify} /> : null}
+        {view === 'am-finder' ? <AMFinderView mode={route.mode} cat={route.cat} go={go} notify={notify} onCopy={copy} remember={remember} poolRef={poolRef} /> : null}
       </main>
-
-      <nav className="dock" aria-label="Navigasi utama">
-        <ul className="dock__list">
-          {TABS.map((t) => (
-            <li key={t.id}>
-              <button
-                type="button"
-                className={'dock__btn' + (tab === t.id ? ' is-on' : '')}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={() => go(t.id)}
-              >
-                <span className="dock__ic">
-                  <Icon name={t.icon} size={21} />
-                </span>
-                <span className="dock__label">{t.label}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </nav>
-
-      {preview ? <PreviewSheet item={preview} onClose={() => setPreview(null)} notify={notify} /> : null}
-
-      <div className={'toast' + (toast ? ' is-on' : '')} role="status" aria-live="polite">
-        {toast ? toast.msg : ''}
-      </div>
+      <Dock view={view} />
+      <div className={'toast' + (toast ? ' is-on' : '')} role="status" aria-live="polite">{toast}</div>
     </div>
   );
 }
