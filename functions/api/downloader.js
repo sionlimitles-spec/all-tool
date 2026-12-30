@@ -85,6 +85,25 @@ async function fetchText(url, timeout = 12000) {
   }
 }
 
+// Cek cepat apakah sebuah URL gambar benar-benar bisa diunduh (Range 1 byte, batas 2,5 detik).
+async function reachable(url, ms = 2500) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': UA, Range: 'bytes=0-0' } });
+    try {
+      if (res.body) await res.body.cancel();
+    } catch {
+      /* abaikan */
+    }
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* ------------------------------ tautan pendek ----------------------------- */
 
 async function followShort(href) {
@@ -308,8 +327,14 @@ async function pinterestPage(href) {
   if (okHttp(video)) formats.push(mkf('vid', 'video', 'mp4', 'MP4', video));
   const image = meta('og:image');
   if (okHttp(image)) {
+    // Versi /originals/ tidak selalu ada (Pinterest membalas 403). Cek dulu, lalu coba 1200x
+    // sebagai ukuran besar pengganti sebelum menyerah ke og:image (biasanya 736px).
     const orig = image.replace(/\/\d+x\d*\//, '/originals/');
-    if (/\/originals\//.test(orig)) formats.push(mkf('orig', 'image', 'jpg', 'JPG Resolusi Asli', orig));
+    if (orig !== image) {
+      const big = image.replace(/\/\d+x\d*\//, '/1200x/');
+      if (await reachable(orig)) formats.push(mkf('orig', 'image', 'jpg', 'JPG Resolusi Asli', orig));
+      else if (big !== image && (await reachable(big))) formats.push(mkf('1200', 'image', 'jpg', 'JPG 1200px', big));
+    }
     formats.push(mkf('736', 'image', 'jpg', 'JPG 736px', image));
   }
   if (!formats.length) {
@@ -334,13 +359,20 @@ async function pinterest9x(href) {
   if (!imgs.length) throw nf('Pin ini tidak berisi foto yang bisa diunduh. Pin video Pinterest belum didukung.');
   const seen = new Set();
   const formats = [];
-  imgs.sort((a, b) => (String(b.quality) === 'orig' ? 1 : 0) - (String(a.quality) === 'orig' ? 1 : 0)).forEach((f) => {
+  // Buang tautan /originals/ yang ternyata ditolak Pinterest (403) agar tidak ada tombol mati.
+  const alive = [];
+  for (const f of imgs) {
+    if (/\/originals\//.test(String(f.url)) && !(await reachable(f.url))) continue;
+    alive.push(f);
+  }
+  alive.sort((a, b) => (String(b.quality) === 'orig' ? 1 : 0) - (String(a.quality) === 'orig' ? 1 : 0)).forEach((f) => {
     const q = str(f.quality) || 'foto';
     if (seen.has(q)) return;
     seen.add(q);
     const label = q === 'orig' ? 'JPG Resolusi Asli' : 'JPG ' + q;
     formats.push(mkf('p' + formats.length, 'image', str(f.ext) || 'jpg', label, f.url));
   });
+  if (!formats.length) throw nf('Pin ini tidak berisi foto yang bisa diunduh. Pin video Pinterest belum didukung.');
   return {
     source: '9xbuddy',
     title: str(d.title) || 'Pin Pinterest',
