@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
-import GlassFx from './GlassFx';
 import { initSfx, isSfxOn, setSfx } from '@/lib/client/sfx';
 
 export default function SoundToggle() {
@@ -25,7 +24,6 @@ export default function SoundToggle() {
       title={on ? 'Efek suara: nyala' : 'Efek suara: senyap'}
       onClick={() => setSfx(!on)}
     >
-      {on ? <GlassFx kind="blob" tone="light" prio={3} pos="50% 55%" /> : null}
       <Icon name={on ? 'volume' : 'volumeOff'} size={20} />
       <span className="iconbtn__dot" aria-hidden="true" />
     </button>

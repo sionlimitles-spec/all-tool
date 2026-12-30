@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
-import GlassFx from './GlassFx';
 import { downloadMeta } from '@/src/api.js';
 import { errMsg } from '@/lib/client/util';
 import { playSfx } from '@/lib/client/sfx';
@@ -138,7 +137,6 @@ export default function DownloaderView() {
         <div className="plats">
           {PLATS.map((p) => (
             <button key={p.id} type="button" className="plat" aria-pressed={plat === p.id} onClick={() => pickPlat(p.id)}>
-              {plat === p.id ? <GlassFx kind="blob" tone="light" prio={4} pos="50% 55%" /> : null}
               <span className="mono-badge" aria-hidden="true">
                 {p.code}
               </span>
@@ -204,7 +202,6 @@ export default function DownloaderView() {
         </p>
         <div style={{ marginTop: 12 }}>
           <button type="submit" className="btn btn--ink" disabled={status === 'loading'}>
-            <GlassFx kind="lens" tone="light" prio={2} pos="50% 45%" />
             {status === 'loading' ? <Icon name="refresh" size={18} className="spin" /> : <Icon name="download" size={18} />}
             {status === 'loading' ? 'Menyiapkan format...' : 'Ambil format'}
           </button>
@@ -242,7 +239,6 @@ export default function DownloaderView() {
               <span className="state__title">Tautan belum bisa diproses</span>
               <span className="state__text">{error}</span>
               <button type="button" className="btn btn--ink btn--sm" onClick={() => void run(input)} style={{ marginTop: 6 }}>
-                <GlassFx kind="lens" tone="light" prio={2} />
                 <Icon name="refresh" size={16} />
                 Coba lagi
               </button>
@@ -314,7 +310,6 @@ export default function DownloaderView() {
                     const n = g ? g.items.length : 0;
                     return (
                       <button key={k.id} type="button" aria-pressed={activeGroup?.id === k.id} disabled={!n} onClick={() => n && setKind(k.id)} style={!n ? { opacity: 0.38, cursor: 'not-allowed' } : undefined}>
-                        {activeGroup?.id === k.id ? <GlassFx kind="blob" tone="light" prio={2} pos="50% 55%" /> : null}
                         <Icon name={k.icon} size={15} />
                         {k.label} {n ? `(${n})` : ''}
                       </button>
@@ -351,7 +346,6 @@ export default function DownloaderView() {
                           track('downloader', 'download', { ok: true, p: res.platform });
                         }}
                       >
-                        <GlassFx kind="lens" tone="light" prio={4} pos="50% 45%" />
                         <Icon name="download" size={15} />
                         Unduh
                       </a>

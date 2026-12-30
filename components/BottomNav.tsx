@@ -17,7 +17,6 @@ export default function BottomNav() {
   return (
     <nav className="nav" aria-label="Navigasi utama">
       <div className="nav__in">
-        <GlassFx kind="lens" prio={9} pos="50% 40%" />
         {ITEMS.map((it) => {
           const active = it.href === '/' ? pathname === '/' : pathname === it.href || pathname.startsWith(it.href + '/');
           return (

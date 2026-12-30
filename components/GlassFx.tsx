@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * Lapisan "kaca cair" untuk tombol: video monokrom pendek (atau gradasi CSS
- * sebagai cadangan) yang bergerak pelan di belakang isi tombol.
+ * Lapisan "kaca cair" untuk keping aktif (pil nav, toggle, chip terpilih):
+ * video monokrom pendek yang berdenyut pelan, dengan gradasi CSS sebagai cadangan.
  *
  * Hemat:
  * - video hanya dipasang kalau lingkungan mengizinkan (tidak reduced-motion, tidak hemat data);
@@ -20,7 +20,7 @@ const SRC: Record<Kind, { mp4: string; poster: string }> = {
   blob: { mp4: '/glass/blob.mp4', poster: '/glass/blob.jpg' },
 };
 
-const MAX_PLAYING = 6;
+const MAX_PLAYING = 4;
 
 type Entry = { id: number; prio: number; inView: boolean; grant: () => void; revoke: () => void };
 const entries = new Set<Entry>();

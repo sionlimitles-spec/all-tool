@@ -12,12 +12,12 @@ type Tile = { id: string; label: string; icon: string; href?: string; lead?: boo
 const TILES: Tile[] = [
   { id: 'am', label: 'AM Finder', icon: 'spark', href: '/am-finder', lead: true },
   { id: 'dl', label: 'Downloader', icon: 'download', href: '/downloader' },
-  { id: 'tpl', label: 'Template', icon: 'layers', href: '/am-finder?tab=template' },
   { id: 'design', label: 'Design', icon: 'image' },
   { id: 'anime', label: 'Anime', icon: 'film' },
   { id: 'komik', label: 'Komik', icon: 'book' },
   { id: 'utility', label: 'Utility', icon: 'bolt' },
   { id: 'ai', label: 'AI Tools', icon: 'star' },
+  { id: 'more', label: 'Lainnya', icon: 'layers' },
 ];
 
 type Cat = { id: string; name: string; icon: string; status: 'aktif' | 'segera'; href?: string; sub: string };
@@ -56,7 +56,7 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
 
       <section className="block rise" style={{ ['--i' as string]: 1 }} aria-labelledby="spot-title">
         <div className="spot">
-          <GlassFx kind="lens" prio={2} pos="50% 42%" />
+          <GlassFx kind="lens" prio={2} pos="30% 50%" />
           <div className="spot__top">
             <span className="chip chip--live">Tool 01</span>
             <span className="chip chip--live">
@@ -77,7 +77,6 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
           </div>
           <div className="spot__cta">
             <Link href="/am-finder" className="btn btn--paper">
-              <GlassFx kind="lens" tone="light" prio={3} pos="50% 45%" />
               Buka AM Finder
               <Icon name="chevronRight" size={18} />
             </Link>
@@ -95,7 +94,6 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
           {TILES.map((t) =>
             t.href ? (
               <Link key={t.id} href={t.href} className={`tile${t.lead ? ' tile--lead' : ''}`}>
-                {t.lead ? <GlassFx kind="lens" prio={4} pos="50% 50%" /> : null}
                 <span className="tile__ic">
                   <Icon name={t.icon} size={19} />
                 </span>
@@ -124,7 +122,6 @@ export default function HomeView({ videos, guideCount }: { videos: VideoCard[]; 
               <Link key={c.id} href={c.href} className={`tcard${i === 0 ? ' tcard--lead' : ''}`}>
                 {i === 0 ? (
                   <>
-                    <GlassFx kind="lens" prio={4} pos="30% 50%" />
                     <span className="tcard__ic">
                       <Icon name={c.icon} size={22} />
                     </span>
